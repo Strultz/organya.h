@@ -273,17 +273,17 @@ typedef enum organya_output_format
 /* Compatibility with specific Organya players, such as old OrgMaker versions, OrgView, Cave Story, etc. */
 enum organya_compat_flags
 {
-    ORG_COMPAT_LEGACY_VOLUME    = 1 << 0, /* From OrgMaker only: Volume was calculated differently and was much louder. */
-    ORG_COMPAT_ALTERNATE_TUNING = 1 << 1, /* From OrgMaker 2.x only: Note tuning values were altered. */
-    ORG_COMPAT_1_0_NOTE_CHANGE  = 1 << 2, /* From OrgMaker 1.0, 1.1: Note changes had different logic. */
-    ORG_COMPAT_1_0_VOLUME_BUG   = 1 << 3, /* From OrgMaker 1.0, 1.1: Volume events while no note was playing could affect the volume of other channels. */
-    ORG_COMPAT_CS_PIZZICATO_BUG = 1 << 4, /* From Cave Story: Pizzicato functionality was broken. */
-    ORG_COMPAT_CS_VOLUME_BUG    = 1 << 5, /* From Cave Story, OrgView: Volume events at the end of a song would sometimes not work. */
-    ORG_COMPAT_CS_PERCUSSION    = 1 << 6, /* From Cave Story: The percussion instruments were hard-coded. */
-    ORG_COMPAT_NO_VOLUME_RAMP   = 1 << 7, /* Disable volume ramping, resulting in a click when volumes are changed. */
-    ORG_COMPAT_LEGACY_PAUSING   = 1 << 8, /* Use old method for pausing and resuming music. */
-    ORG_COMPAT_EXACT_TIMING     = 1 << 9, /* Disable DirectSound 10ms timing quantization. */
-    ORG_COMPAT_NO_LOOP_BUG      = 1 << 10 /* Disable DirectSound bug where setting a sound's looping to false does not work in specific cases. */
+    ORG_COMPAT_LEGACY_VOLUME        = 1 << 0,   /* From OrgMaker only: Volume was calculated differently and was much louder. */
+    ORG_COMPAT_ALTERNATE_TUNING     = 1 << 1,   /* From OrgMaker 2.x only: Note tuning values were altered. */
+    ORG_COMPAT_1_0_NOTE_CHANGE      = 1 << 2,   /* From OrgMaker 1.0, 1.1: Note changes had different logic. */
+    ORG_COMPAT_1_0_VOLUME_BUG       = 1 << 3,   /* From OrgMaker 1.0, 1.1: Volume events while no note was playing could affect the volume of other channels. */
+    ORG_COMPAT_CS_PIZZICATO_BUG     = 1 << 4,   /* From Cave Story: Pizzicato functionality was broken. */
+    ORG_COMPAT_CS_VOLUME_BUG        = 1 << 5,   /* From Cave Story, OrgView: Volume events at the end of a song would sometimes not work. */
+    ORG_COMPAT_CS_PERCUSSION        = 1 << 6,   /* From Cave Story: The percussion instruments were hard-coded. */
+    ORG_COMPAT_NO_VOLUME_RAMP       = 1 << 7,   /* Disable volume ramping, resulting in a click when volumes are changed. */
+    ORG_COMPAT_LEGACY_PAUSING       = 1 << 8,   /* Use old method for pausing and resuming music. */
+    ORG_COMPAT_EXACT_TIMING         = 1 << 9,   /* Disable DirectSound 10ms timing quantization. */
+    ORG_COMPAT_NO_SOUND_LOOP_BUG    = 1 << 10   /* Disable DirectSound bug where setting a sound's looping to false does not work in specific cases. */
 };
 
 /* Internal sample data. Not intended to be used directly */
@@ -2529,7 +2529,7 @@ ORG_PRIVATE void organya_internal_sound_play(organya_internal_sound *sound, org_
     if (!sound->playing || sound->play_started)
     {
         sound->looping = loop;
-        sound->play_started = (sound->context->compat_flags & ORG_COMPAT_NO_LOOP_BUG) ? ORG_TRUE : sound->playing;
+        sound->play_started = (sound->context->compat_flags & ORG_COMPAT_NO_SOUND_LOOP_BUG) ? ORG_TRUE : sound->playing;
     }
 
     sound->playing = ORG_TRUE;
