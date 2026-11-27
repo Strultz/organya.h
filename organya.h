@@ -281,7 +281,9 @@ enum organya_compat_flags
     ORG_COMPAT_CS_VOLUME_BUG    = 1 << 5, /* From Cave Story, OrgView: Volume events at the end of a song would sometimes not work. */
     ORG_COMPAT_CS_PERCUSSION    = 1 << 6, /* From Cave Story: The percussion instruments were hard-coded. */
     ORG_COMPAT_NO_VOLUME_RAMP   = 1 << 7, /* Disable volume ramping, resulting in a click when volumes are changed. */
-    ORG_COMPAT_LEGACY_PAUSING   = 1 << 8  /* Use old method for pausing and resuming music. */
+    ORG_COMPAT_LEGACY_PAUSING   = 1 << 8, /* Use old method for pausing and resuming music. */
+    ORG_COMPAT_EXACT_TIMING     = 1 << 9, /* Disable DirectSound 10ms timing quantization. */
+    ORG_COMPAT_NO_LOOP_BUG      = 1 << 10 /* Disable DirectSound bug where setting a sound's looping to false does not work in specific cases. */
 };
 
 /* Internal sample data. Not intended to be used directly */
@@ -295,11 +297,10 @@ typedef struct organya_internal_sound
     float sub_position;
     org_uint32 frequency;
     float position_increment;
+    org_uint8 silence_timer;
     org_bool playing;
+    org_bool play_started;
     org_bool looping;
-    org_uint32 out_sample_rate;
-    org_uint32 out_volume_ramp;
-    organya_interpolation interpolation;
     float volume;
     float pan_left;
     float pan_right;
@@ -309,7 +310,7 @@ typedef struct organya_internal_sound
     float target_volume_right;
     org_uint32 volume_ticks;
     org_uint32 total_samples;
-    org_uint8 silence_timer;
+    struct organya_context *context;
 } organya_internal_sound;
 
 /* Channel playback data */
@@ -347,6 +348,7 @@ typedef struct organya_context
     org_int32 position;
     org_int32 last_position;
     double samples_to_next_tick;
+    double samples_passed;
     org_uint32 volume_ramp;
 
     organya_melody melody_index[ORG_MELODY_CHANNEL_COUNT];
@@ -393,7 +395,7 @@ ORG_API organya_result organya_context_init(organya_context *context);
  *
  * @returns Success/failure status; see organya_result enum for possible values
  *
- * @see organya_compat_flags
+ * @see enum organya_compat_flags
 **/
 ORG_API organya_result organya_context_init_ex(organya_context *context, org_uint32 flags);
 
@@ -1184,6 +1186,11 @@ ORG_PRIVATE void organya_internal_context_set_sound_settings(organya_context *co
     /* If ORG_COMPAT_NO_VOLUME_RAMP is enabled, just set this to 1, which will update it immediately */
     context->volume_ramp = (context->compat_flags & ORG_COMPAT_NO_VOLUME_RAMP) ? 1 : (org_uint32)(context->sample_rate * 0.004F);
 
+    if (!context->has_sounds)
+    {
+        return;
+    }
+
     /* Update all melody sounds data */
     for (i = 0; i < ORG_MELODY_CHANNEL_COUNT; ++i)
     {
@@ -1191,10 +1198,6 @@ ORG_PRIVATE void organya_internal_context_set_sound_settings(organya_context *co
         {
             for (k = 0; k < 2; ++k)
             {
-                context->melody_index[i].sounds[j][k].out_sample_rate = context->sample_rate;
-                context->melody_index[i].sounds[j][k].out_volume_ramp = context->volume_ramp;
-                context->melody_index[i].sounds[j][k].interpolation = context->interpolation;
-
                 organya_internal_sound_set_frequency(&context->melody_index[i].sounds[j][k], context->melody_index[i].sounds[j][k].frequency);
             }
         }
@@ -1203,10 +1206,6 @@ ORG_PRIVATE void organya_internal_context_set_sound_settings(organya_context *co
     /* Update all percussion sounds data */
     for (i = 0; i < ORG_PERCUSSION_CHANNEL_COUNT; ++i)
     {
-        context->percussion_index[i].sound.out_sample_rate = context->sample_rate;
-        context->percussion_index[i].sound.out_volume_ramp = context->volume_ramp;
-        context->percussion_index[i].sound.interpolation = context->interpolation;
-
         organya_internal_sound_set_frequency(&context->percussion_index[i].sound, context->percussion_index[i].sound.frequency);
     }
 }
@@ -1302,6 +1301,20 @@ ORG_PRIVATE size_t organya_internal_context_format_samples(organya_context *cont
     return write_length;
 }
 
+ORG_PRIVATE void organya_internal_context_reset_tick_samples(organya_context *context)
+{
+    if (context->compat_flags & ORG_COMPAT_LEGACY_PAUSING)
+    {
+        context->samples_to_next_tick = (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
+        context->samples_passed = 0.0;
+    }
+    else
+    {
+        context->samples_to_next_tick = 0.0;
+        context->samples_passed = 0.0;
+    }
+}
+
 /* API functions */
 
 ORG_API organya_result organya_context_init(organya_context *context)
@@ -1330,6 +1343,7 @@ ORG_API organya_result organya_context_init_ex(organya_context *context, org_uin
     context->position = 0;
     context->last_position = 0;
     context->samples_to_next_tick = 0.0;
+    context->samples_passed = 0.0;
     context->org_volume = (flags & ORG_COMPAT_LEGACY_VOLUME) ? 0x7F : 100;
 
     context->sample_rate = 44100;
@@ -1597,14 +1611,7 @@ ORG_API organya_result organya_context_set_song(organya_context *context, organy
     organya_context_seek(context, 0);
     context->paused = ORG_FALSE;
 
-    if (context->compat_flags & ORG_COMPAT_LEGACY_PAUSING)
-    {
-        context->samples_to_next_tick = (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
-    }
-    else
-    {
-        context->samples_to_next_tick = 0.0;
-    }
+    organya_internal_context_reset_tick_samples(context);
 
     context->org_volume = (context->compat_flags & ORG_COMPAT_LEGACY_VOLUME) ? 0x7F : 100;
     context->org_fadeout = ORG_FALSE;
@@ -1632,14 +1639,7 @@ ORG_API organya_result organya_context_read_song(organya_context *context, const
     organya_context_seek(context, 0);
     context->paused = ORG_FALSE;
 
-    if (context->compat_flags & ORG_COMPAT_LEGACY_PAUSING)
-    {
-        context->samples_to_next_tick = (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
-    }
-    else
-    {
-        context->samples_to_next_tick = 0.0;
-    }
+    organya_internal_context_reset_tick_samples(context);
 
     context->org_volume = (context->compat_flags & ORG_COMPAT_LEGACY_VOLUME) ? 0x7F : 100;
     context->org_fadeout = ORG_FALSE;
@@ -1669,14 +1669,7 @@ ORG_API organya_result organya_context_load_song_file(organya_context *context, 
     organya_context_seek(context, 0);
     context->paused = ORG_FALSE;
 
-    if (context->compat_flags & ORG_COMPAT_LEGACY_PAUSING)
-    {
-        context->samples_to_next_tick = (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
-    }
-    else
-    {
-        context->samples_to_next_tick = 0.0;
-    }
+    organya_internal_context_reset_tick_samples(context);
 
     context->org_volume = (context->compat_flags & ORG_COMPAT_LEGACY_VOLUME) ? 0x7F : 100;
     context->org_fadeout = ORG_FALSE;
@@ -2094,11 +2087,10 @@ ORG_API void organya_context_resume(organya_context *context)
     context->paused = ORG_FALSE;
 
     organya_context_seek(context, context->position);
+    organya_internal_context_reset_tick_samples(context);
 
     if (!(context->compat_flags & ORG_COMPAT_LEGACY_PAUSING))
     {
-        context->samples_to_next_tick = 0.0;
-
         for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
         {
             organya_event temp_event;
@@ -2145,6 +2137,7 @@ ORG_API void organya_context_resume(organya_context *context)
             resume_pos = sound->position_increment * ((double)(played_ms * context->sample_rate) / 1000);
 
             sound->playing = ORG_TRUE;
+            sound->play_started = ORG_TRUE;
             sound->looping = looping;
             sound->silence_timer = 0;
 
@@ -2154,16 +2147,13 @@ ORG_API void organya_context_resume(organya_context *context)
             if (!looping && sound->position >= sound->sample_count)
             {
                 sound->playing = ORG_FALSE;
+                sound->play_started = ORG_FALSE;
             }
             else if (looping)
             {
                 sound->position = sound->position % sound->sample_count;
             }
         }
-    }
-    else
-    {
-        context->samples_to_next_tick = (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
     }
 }
 
@@ -2266,8 +2256,6 @@ ORG_API void organya_context_tick(organya_context *context)
         organya_context_seek(context, context->song.repeat_start);
         context->last_position = lp;
     }
-
-    context->samples_to_next_tick += (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
 }
 
 ORG_API size_t organya_context_generate_samples(organya_context *context, void *output, size_t sample_count)
@@ -2294,7 +2282,28 @@ ORG_API size_t organya_context_generate_samples(organya_context *context, void *
         {
             if (context->samples_to_next_tick <= 0)
             {
-                organya_context_tick(context);
+                double next_tick_samples = (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
+
+                if (context->compat_flags & ORG_COMPAT_EXACT_TIMING)
+                {
+                    organya_context_tick(context);
+
+                    context->samples_passed += next_tick_samples;
+                    context->samples_to_next_tick += next_tick_samples;
+                }
+                else
+                {
+                    context->samples_passed += (double)context->sample_rate / 100.0;
+
+                    while (context->samples_passed >= next_tick_samples)
+                    {
+                        organya_context_tick(context);
+
+                        context->samples_passed -= next_tick_samples;
+                    }
+
+                    context->samples_to_next_tick += (double)context->sample_rate / 100.0; /* 10 milliseconds */
+                }
             }
             context->samples_to_next_tick -= next_samples;
         }
@@ -2355,6 +2364,7 @@ ORG_PRIVATE organya_result organya_internal_sound_init(organya_internal_sound *s
         return ORG_RESULT_INVALID_ARGS;
     }
 
+    sound->context = context;
     sound->sample_count = sample_count;
 
     /* Allocate sample buffer */
@@ -2390,13 +2400,10 @@ ORG_PRIVATE organya_result organya_internal_sound_init(organya_internal_sound *s
 
     sound->playing = ORG_FALSE;
     sound->looping = ORG_FALSE;
+    sound->play_started = ORG_FALSE;
 
     sound->volume_ticks = 0;
     sound->ring = 0;
-
-    sound->out_sample_rate = context->sample_rate;
-    sound->out_volume_ramp = context->volume_ramp;
-    sound->interpolation = context->interpolation;
 
     return ORG_RESULT_SUCCESS;
 }
@@ -2422,7 +2429,7 @@ ORG_PRIVATE void organya_internal_sound_set_frequency(organya_internal_sound *so
     }
 
     sound->frequency = frequency;
-    sound->position_increment = (float)sound->frequency / sound->out_sample_rate;
+    sound->position_increment = (float)sound->frequency / sound->context->sample_rate;
 }
 
 ORG_PRIVATE void organya_internal_sound_set_volume(organya_internal_sound *sound, org_int16 volume_db)
@@ -2454,7 +2461,7 @@ ORG_PRIVATE void organya_internal_sound_set_volume(organya_internal_sound *sound
     }
     else
     {
-        sound->volume_ticks = sound->out_volume_ramp;
+        sound->volume_ticks = sound->context->volume_ramp;
     }
 }
 
@@ -2498,7 +2505,7 @@ ORG_PRIVATE void organya_internal_sound_set_pan(organya_internal_sound *sound, o
     }
     else
     {
-        sound->volume_ticks = sound->out_volume_ramp;
+        sound->volume_ticks = sound->context->volume_ramp;
     }
 }
 
@@ -2519,8 +2526,13 @@ ORG_PRIVATE void organya_internal_sound_play(organya_internal_sound *sound, org_
         }
     }
 
+    if (!sound->playing || sound->play_started)
+    {
+        sound->looping = loop;
+        sound->play_started = (sound->context->compat_flags & ORG_COMPAT_NO_LOOP_BUG) ? ORG_TRUE : sound->playing;
+    }
+
     sound->playing = ORG_TRUE;
-    sound->looping = loop;
 }
 
 ORG_PRIVATE void organya_internal_sound_stop(organya_internal_sound *sound)
@@ -2532,6 +2544,7 @@ ORG_PRIVATE void organya_internal_sound_stop(organya_internal_sound *sound)
 
     sound->playing = ORG_FALSE;
     sound->silence_timer = ORG_MAX_TAPS;
+    sound->play_started = ORG_FALSE;
 }
 
 ORG_HOT ORG_PRIVATE void organya_internal_sound_generate_samples(organya_internal_sound *sound, float *output, size_t samples)
@@ -2563,7 +2576,7 @@ ORG_HOT ORG_PRIVATE void organya_internal_sound_generate_samples(organya_interna
         }
 
         /* Interpolate sample with chosen algorithm */
-        switch (sound->interpolation)
+        switch (sound->context->interpolation)
         {
             case ORG_INTERPOLATION_NONE:
             {
@@ -2678,6 +2691,7 @@ ORG_HOT ORG_PRIVATE void organya_internal_sound_generate_samples(organya_interna
         }
 
         ++sound->total_samples;
+        sound->play_started = ORG_TRUE;
 
         if (sound->playing)
         {
@@ -2694,6 +2708,7 @@ ORG_HOT ORG_PRIVATE void organya_internal_sound_generate_samples(organya_interna
                     /* Stop playing */
                     sound->playing = ORG_FALSE;
                     sound->silence_timer = ORG_MAX_TAPS;
+                    sound->play_started = ORG_FALSE;
                 }
             }
         }
