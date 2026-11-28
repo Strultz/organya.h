@@ -1311,7 +1311,7 @@ ORG_PRIVATE void organya_internal_context_reset_tick_samples(organya_context *co
     else
     {
         context->samples_to_next_tick = 0.0;
-        context->samples_passed = 0.0;
+        context->samples_passed = (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
     }
 }
 
