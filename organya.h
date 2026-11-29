@@ -270,7 +270,7 @@ typedef enum organya_output_format
     ORG_OUTPUT_FORMAT_U8       /* 8 bit unsigned integer */
 } organya_output_format;
 
-/* Compatibility with specific Organya players, such as old OrgMaker versions, OrgView, Cave Story, etc. */
+/* Compatibility with specific Organya players, such as old OrgMaker versions, Cave Story, etc. */
 enum organya_compat_flags
 {
     ORG_COMPAT_LEGACY_VOLUME        = 1 << 0,   /* From OrgMaker only: Volume was calculated differently and was much louder. */
@@ -285,6 +285,15 @@ enum organya_compat_flags
     ORG_COMPAT_EXACT_TIMING         = 1 << 9,   /* Disable DirectSound 10ms timing quantization. */
     ORG_COMPAT_NO_SOUND_LOOP_BUG    = 1 << 10   /* Disable DirectSound bug where setting a sound's looping to false does not work in specific cases. */
 };
+
+/* Compatiblity presets for specific players. Note that some of these require different soundbanks to sound correct. */
+#define ORG_COMPAT_DEFAULT (0)
+#define ORG_COMPAT_CAVE_STORY (ORG_COMPAT_CS_PIZZICATO_BUG | ORG_COMPAT_CS_VOLUME_BUG | ORG_COMPAT_CS_PERCUSSION | ORG_COMPAT_LEGACY_PAUSING)
+#define ORG_COMPAT_ORGMAKER_1_0 (ORG_COMPAT_LEGACY_VOLUME | ORG_COMPAT_1_0_NOTE_CHANGE | ORG_COMPAT_1_0_VOLUME_BUG | ORG_COMPAT_LEGACY_PAUSING)
+#define ORG_COMPAT_ORGMAKER_1_3 (ORG_COMPAT_LEGACY_VOLUME | ORG_COMPAT_LEGACY_PAUSING)
+#define ORG_COMPAT_ORGMAKER_2_0 (ORG_COMPAT_LEGACY_VOLUME | ORG_COMPAT_ALTERNATE_TUNING)
+#define ORG_COMPAT_ORGMAKER_3_0 (ORG_COMPAT_EXACT_TIMING | ORG_COMPAT_NO_SOUND_LOOP_BUG)
+#define ORG_COMPAT_ORGMAKER_3_1 (0)
 
 /* Internal sample data. Not intended to be used directly */
 typedef struct organya_internal_sound
@@ -348,7 +357,7 @@ typedef struct organya_context
     org_int32 position;
     org_int32 last_position;
     double samples_to_next_tick;
-    double samples_passed;
+    org_uint32 ms_passed;
     org_uint32 volume_ramp;
 
     organya_melody melody_index[ORG_MELODY_CHANNEL_COUNT];
@@ -509,6 +518,16 @@ ORG_API organya_result organya_context_load_song_file(organya_context *context, 
  * @param context Pointer to the organya_context structure
 **/
 ORG_API void organya_context_unload_song(organya_context *context);
+
+/**
+ * Gets the length in samples of the currently loaded song.
+ *
+ * @param context Pointer to the organya_context structure
+ * @param plays Number of times to play the song. 0 will only include the intro
+ *
+ * @returns Sample count, or 0 on error
+**/
+ORG_API org_uint32 organya_context_get_playback_length(organya_context *context, org_uint32 plays);
 
 /**
  * Sets the current song position.
@@ -1303,15 +1322,15 @@ ORG_PRIVATE size_t organya_internal_context_format_samples(organya_context *cont
 
 ORG_PRIVATE void organya_internal_context_reset_tick_samples(organya_context *context)
 {
-    if (context->compat_flags & ORG_COMPAT_LEGACY_PAUSING)
+    if (context->compat_flags & ORG_COMPAT_EXACT_TIMING)
     {
-        context->samples_to_next_tick = (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
-        context->samples_passed = 0.0;
+        context->samples_to_next_tick = (context->compat_flags & ORG_COMPAT_LEGACY_PAUSING) ? ((double)context->sample_rate * (double)context->song.tempo_ms / 1000.0) : 0.0;
+        context->ms_passed = 0;
     }
     else
     {
         context->samples_to_next_tick = 0.0;
-        context->samples_passed = (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
+        context->ms_passed = (context->compat_flags & ORG_COMPAT_LEGACY_PAUSING) ? 0.0 : ((context->song.tempo_ms - 1) / 10 * 10);
     }
 }
 
@@ -1319,7 +1338,7 @@ ORG_PRIVATE void organya_internal_context_reset_tick_samples(organya_context *co
 
 ORG_API organya_result organya_context_init(organya_context *context)
 {
-    return organya_context_init_ex(context, 0);
+    return organya_context_init_ex(context, ORG_COMPAT_DEFAULT);
 }
 
 ORG_API organya_result organya_context_init_ex(organya_context *context, org_uint32 flags)
@@ -1343,7 +1362,7 @@ ORG_API organya_result organya_context_init_ex(organya_context *context, org_uin
     context->position = 0;
     context->last_position = 0;
     context->samples_to_next_tick = 0.0;
-    context->samples_passed = 0.0;
+    context->ms_passed = 0;
     context->org_volume = (flags & ORG_COMPAT_LEGACY_VOLUME) ? 0x7F : 100;
 
     context->sample_rate = 44100;
@@ -1711,6 +1730,45 @@ ORG_API void organya_context_unload_song(organya_context *context)
 
     /* Clear song info */
     organya_song_clean(&context->song);
+}
+
+ORG_API org_uint32 organya_context_get_playback_length(organya_context *context, org_uint32 plays)
+{
+    org_uint32 out;
+    org_uint32 repeat;
+
+    if (context == NULL)
+    {
+        return 0;
+    }
+
+    repeat = context->song.repeat_start + (context->song.repeat_end - context->song.repeat_start) * plays;
+    if (repeat == 0)
+    {
+        return 0;
+    }
+
+    if (context->compat_flags & ORG_COMPAT_EXACT_TIMING)
+    {
+        repeat += ((context->compat_flags & ORG_COMPAT_LEGACY_PAUSING) ? 1 : 0);
+        out = (org_uint32)ceil(repeat * ((double)context->song.tempo_ms * (double)context->sample_rate / 1000.0));
+    }
+    else
+    {
+        org_uint32 total_ms;
+
+        ++repeat;
+        total_ms = (context->song.tempo_ms * repeat - 1) / 10 * 10;
+
+        if (!(context->compat_flags & ORG_COMPAT_LEGACY_PAUSING))
+        {
+            total_ms -= (context->song.tempo_ms - 1) / 10 * 10;
+        }
+
+        out = (org_uint32)ceil((double)total_ms * (double)context->sample_rate / 1000.0);
+    }
+
+    return out;
 }
 
 ORG_API void organya_context_seek(organya_context *context, org_int32 position)
@@ -2282,24 +2340,22 @@ ORG_API size_t organya_context_generate_samples(organya_context *context, void *
         {
             if (context->samples_to_next_tick <= 0)
             {
-                double next_tick_samples = (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
-
                 if (context->compat_flags & ORG_COMPAT_EXACT_TIMING)
                 {
                     organya_context_tick(context);
 
-                    context->samples_passed += next_tick_samples;
-                    context->samples_to_next_tick += next_tick_samples;
+                    context->ms_passed += context->song.tempo_ms;
+                    context->samples_to_next_tick += (double)context->sample_rate * (double)context->song.tempo_ms / 1000.0;
                 }
                 else
                 {
-                    context->samples_passed += (double)context->sample_rate / 100.0;
+                    context->ms_passed += 10;
 
-                    while (context->samples_passed >= next_tick_samples)
+                    while (context->ms_passed >= context->song.tempo_ms)
                     {
                         organya_context_tick(context);
 
-                        context->samples_passed -= next_tick_samples;
+                        context->ms_passed -= context->song.tempo_ms;
                     }
 
                     context->samples_to_next_tick += (double)context->sample_rate / 100.0; /* 10 milliseconds */

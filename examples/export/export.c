@@ -20,12 +20,6 @@ static void file_write_u32(FILE *file, org_uint32 value)
     fputc((value >> 24) & 0xFF, file);
 }
 
-static org_uint32 ceil_double_u32(double value)
-{
-    org_uint32 out = (org_uint32)value;
-    return value > out ? out + 1 : out;
-}
-
 int main(int argc, char *argv[])
 {
     FILE *file;
@@ -75,7 +69,7 @@ int main(int argc, char *argv[])
     }
 
     /* Get number of samples */
-    num_samples = ceil_double_u32(((double)ctx.song.tempo_ms * (double)SAMPLE_RATE / 1000.0) * ctx.song.repeat_end);
+    num_samples = organya_context_get_playback_length(&ctx, 1);
     stream_size = sizeof(float) * num_samples * 2;
 
     printf("Exporting to file %s\n", argc < 4 ? "./out.wav" : argv[3]);
