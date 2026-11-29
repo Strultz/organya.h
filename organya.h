@@ -1329,8 +1329,22 @@ ORG_PRIVATE void organya_internal_context_reset_tick_samples(organya_context *co
     }
     else
     {
+        org_uint32 rem = ((context->position % 10) * (context->song.tempo_ms % 10)) % 10;
+
+        if (context->compat_flags & ORG_COMPAT_LEGACY_PAUSING)
+        {
+            context->ms_passed = 0;
+        }
+        else if (context->song.tempo_ms >= 10)
+        {
+            context->ms_passed = (context->song.tempo_ms + 9) - ((context->song.tempo_ms + 9 + rem) % 10);
+        }
+        else
+        {
+            context->ms_passed = (rem == 0) ? 10 : (10 - rem);
+        }
+
         context->samples_to_next_tick = 0.0;
-        context->ms_passed = (context->compat_flags & ORG_COMPAT_LEGACY_PAUSING) ? 0.0 : ((context->song.tempo_ms - 1) / 10 * 10);
     }
 }
 
@@ -1758,11 +1772,11 @@ ORG_API org_uint32 organya_context_get_playback_length(organya_context *context,
         org_uint32 total_ms;
 
         ++repeat;
-        total_ms = (context->song.tempo_ms * repeat - 1) / 10 * 10;
+        total_ms = (context->song.tempo_ms * repeat + 9) / 10 * 10;
 
         if (!(context->compat_flags & ORG_COMPAT_LEGACY_PAUSING))
         {
-            total_ms -= (context->song.tempo_ms - 1) / 10 * 10;
+            total_ms -= (context->song.tempo_ms + 9) / 10 * 10;
         }
 
         out = (org_uint32)ceil((double)total_ms * (double)context->sample_rate / 1000.0);
@@ -2349,8 +2363,6 @@ ORG_API size_t organya_context_generate_samples(organya_context *context, void *
                 }
                 else
                 {
-                    context->ms_passed += 10;
-
                     while (context->ms_passed >= context->song.tempo_ms)
                     {
                         organya_context_tick(context);
@@ -2358,6 +2370,7 @@ ORG_API size_t organya_context_generate_samples(organya_context *context, void *
                         context->ms_passed -= context->song.tempo_ms;
                     }
 
+                    context->ms_passed += 10;
                     context->samples_to_next_tick += (double)context->sample_rate / 100.0; /* 10 milliseconds */
                 }
             }
