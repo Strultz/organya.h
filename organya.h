@@ -1,4 +1,4 @@
-/*  organya.h v1.04-dev
+/*  organya.h v1.04
     Author: Strultz
 
 # organya.h
