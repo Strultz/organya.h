@@ -1120,6 +1120,8 @@ ORG_API organya_result organya_song_read(organya_song *song, const org_uint8 *so
         if (song->channels[i].event_count == 0)
         {
             /* No events here */
+            song->channels[i].event_capacity = 0;
+            song->channels[i].event_list = NULL;
             continue;
         }
 
@@ -1595,6 +1597,17 @@ ORG_API organya_result organya_song_set_event(organya_song *song, org_uint8 chan
     org_bool has = ORG_FALSE;
     organya_event *new;
 
+    if (song->channels[channel].event_list == NULL)
+    {
+        song->channels[channel].event_list = (organya_event *)ORG_MALLOC(16 * sizeof(organya_event));
+        if (song->channels[channel].event_list == NULL)
+        {
+            return ORG_RESULT_MEMORY_ERROR;
+        }
+
+        song->channels[channel].event_capacity = 16;
+    }
+
     for (i = 0; i < song->channels[channel].event_count; ++i)
     {
         organya_event *ev = &song->channels[channel].event_list[i];
@@ -1617,7 +1630,7 @@ ORG_API organya_result organya_song_set_event(organya_song *song, org_uint8 chan
     {
         if (song->channels[channel].event_count + 1 > song->channels[channel].event_capacity)
         {
-            organya_event *ev = ORG_REALLOC(song->channels[channel].event_list, song->channels[channel].event_capacity * 2 * sizeof(organya_event));
+            organya_event *ev = (organya_event *)ORG_REALLOC(song->channels[channel].event_list, song->channels[channel].event_capacity * 2 * sizeof(organya_event));
             if (ev == NULL)
             {
                 return ORG_RESULT_MEMORY_ERROR;
