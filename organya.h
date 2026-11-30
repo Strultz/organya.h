@@ -1595,7 +1595,7 @@ ORG_API organya_result organya_song_set_event(organya_song *song, org_uint8 chan
 {
     size_t i;
     org_bool has = ORG_FALSE;
-    organya_event *new;
+    organya_event *new_event;
 
     if (song->channels[channel].event_list == NULL)
     {
@@ -1650,15 +1650,15 @@ ORG_API organya_result organya_song_set_event(organya_song *song, org_uint8 chan
         has = ORG_TRUE;
     }
 
-    new = &song->channels[channel].event_list[i];
+    new_event = &song->channels[channel].event_list[i];
 
-    new->position = event->position;
-    new->pitch = (event->pitch >= 96 && event->pitch < ORG_PROPERTY_NOT_USED) ? ORG_PROPERTY_NOT_USED : event->pitch;
-    new->length = (event->length == 0 || event->pitch == ORG_PROPERTY_NOT_USED) ? 1 : event->length;
-    new->volume = event->volume;
-    new->pan = (event->pan >= 13 && event->pan < ORG_PROPERTY_NOT_USED) ? ORG_PROPERTY_NOT_USED : event->pan;
+    new_event->position = event->position;
+    new_event->pitch = (event->pitch >= 96 && event->pitch < ORG_PROPERTY_NOT_USED) ? ORG_PROPERTY_NOT_USED : event->pitch;
+    new_event->length = (event->length == 0 || event->pitch == ORG_PROPERTY_NOT_USED) ? 1 : event->length;
+    new_event->volume = event->volume;
+    new_event->pan = (event->pan >= 13 && event->pan < ORG_PROPERTY_NOT_USED) ? ORG_PROPERTY_NOT_USED : event->pan;
 
-    if (new->pitch != ORG_PROPERTY_NOT_USED)
+    if (new_event->pitch != ORG_PROPERTY_NOT_USED)
     {
         size_t j = i;
         while (j-- > 0)
@@ -1669,9 +1669,9 @@ ORG_API organya_result organya_song_set_event(organya_song *song, org_uint8 chan
                 continue;
             }
 
-            if (ev->position + ev->length > new->position)
+            if (ev->position + ev->length > new_event->position)
             {
-                ev->length = new->position - ev->position;
+                ev->length = new_event->position - ev->position;
             }
         }
     }
@@ -1740,7 +1740,7 @@ ORG_API void *organya_song_set_metadata_chunk(organya_song *song, org_uint32 lab
     chunk = NULL;
     if (song->comments.metadata == NULL)
     {
-        song->comments.metadata = ORG_MALLOC(sizeof(organya_metadata_chunk));
+        song->comments.metadata = (organya_metadata_chunk *)ORG_MALLOC(sizeof(organya_metadata_chunk));
         if (song->comments.metadata == NULL)
         {
             return NULL;
@@ -1807,7 +1807,7 @@ ORG_API void *organya_song_set_metadata_chunk(organya_song *song, org_uint32 lab
                 return NULL;
             }
 
-            song->comments.metadata = ptr;
+            song->comments.metadata = (organya_metadata_chunk *)ptr;
             song->comments.metadata_capacity *= 2;
         }
 
