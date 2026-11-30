@@ -139,7 +139,8 @@ typedef enum organya_result
     ORG_RESULT_ERROR,        /* Generic error status */
     ORG_RESULT_INVALID_ARGS, /* Passed in arguments were invalid */
     ORG_RESULT_FILE_ERROR,   /* Unable to open file or hit EOF while reading */
-    ORG_RESULT_MEMORY_ERROR  /* Memory allocation failed */
+    ORG_RESULT_MEMORY_ERROR, /* Memory allocation failed */
+    ORG_RESULT_NOT_FOUND     /* Key or index did not exist */
 } organya_result;
 
 /* --- Song Handling --- */
@@ -288,6 +289,61 @@ ORG_API organya_result organya_song_load_file(organya_song *song, const char *fi
 ORG_API organya_result organya_song_save_file(organya_song *song, const char *file_path, org_bool no_comments);
 
 #endif
+
+/**
+ * Gets the number of events within a channel.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ *
+ * @returns Event count
+**/
+ORG_API size_t organya_song_get_event_count(organya_song *song, org_uint8 channel);
+
+/**
+ * Checks if there is an existing event at position within channel.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Position to check for
+ *
+ * @returns True if an event exists, false otherwise
+**/
+ORG_API org_bool organya_song_has_event(organya_song *song, org_uint8 channel, org_int32 position);
+
+/**
+ * Gets the data of an event.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Target event position
+ * @param out_event Output parameter returning the event data
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_get_event(organya_song *song, org_uint8 channel, org_int32 position, organya_event *out_event);
+
+/**
+ * Sets the data of an event, or inserts a new event if there isn't one at event->position.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param event Event data to set
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_set_event(organya_song *song, org_uint8 channel, const organya_event *event);
+
+/**
+ * Removes an event, if it exists.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Target event position
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_remove_event(organya_song *song, org_uint8 channel, org_int32 position);
 
 /**
  * Gets a metadata chunk by its label.
@@ -711,6 +767,27 @@ ORG_API void organya_context_tick(organya_context *context);
     #define ORG_HOT
 #endif
 
+ORG_PRIVATE size_t organya_internal_next_pow_2(size_t n) {
+    if (n <= 1)
+    {
+        return 1;
+    }
+
+    n--;
+    n |= n >> 1;
+    n |= n >> 2;
+    n |= n >> 4;
+    n |= n >> 8;
+    n |= n >> 16;
+
+    if (sizeof(size_t) > 4)
+    {
+        n |= (n >> 16) >> 16;
+    }
+
+    return n + 1;
+}
+
 /* --- Playback Handling --- */
 
 ORG_PRIVATE organya_result organya_internal_sound_init(organya_internal_sound *sound, organya_context *context, size_t sample_count);
@@ -762,6 +839,38 @@ ORG_PRIVATE org_uint16 organya_internal_song_get_file_version(organya_song *song
     }
 
     return version;
+}
+
+ORG_PRIVATE size_t organya_internal_song_get_event_index(organya_song *song, org_uint8 channel, org_int32 position)
+{
+    size_t low = 0;
+    size_t high = song->channels[channel].event_count;
+    size_t mid;
+
+    if (song->channels[channel].event_list == NULL)
+    {
+        return (size_t)-1;
+    }
+
+    while (low < high)
+    {
+        mid = low + (high - low) / 2;
+
+        if (song->channels[channel].event_list[mid].position < position)
+        {
+            low = mid + 1;
+        }
+        else if (song->channels[channel].event_list[mid].position > position)
+        {
+            high = mid;
+        }
+        else
+        {
+            return mid;
+        }
+    }
+
+    return (size_t)-1;
 }
 
 /* API functions */
@@ -842,6 +951,7 @@ ORG_API void organya_song_clean(organya_song *song)
         song->channels[i].pizzicato = ORG_FALSE;
 
         song->channels[i].event_count = 0;
+        song->channels[i].event_capacity = 0;
         if (song->channels[i].event_list != NULL)
         {
             ORG_FREE(song->channels[i].event_list);
@@ -857,6 +967,7 @@ ORG_API void organya_song_clean(organya_song *song)
         song->channels[i].pizzicato = ORG_FALSE;
 
         song->channels[i].event_count = 0;
+        song->channels[i].event_capacity = 0;
         if (song->channels[i].event_list != NULL)
         {
             ORG_FREE(song->channels[i].event_list);
@@ -907,7 +1018,7 @@ ORG_API organya_result organya_song_copy(organya_song *dst, organya_song *src)
     {
         if (src->channels[i].event_list != NULL)
         {
-            dst->channels[i].event_list = (organya_event *)ORG_MALLOC(src->channels[i].event_count * sizeof(organya_event));
+            dst->channels[i].event_list = (organya_event *)ORG_MALLOC(src->channels[i].event_capacity * sizeof(organya_event));
             if (dst->channels[i].event_list == NULL)
             {
                 organya_song_clean(dst);
@@ -1020,7 +1131,8 @@ ORG_API organya_result organya_song_read(organya_song *song, const org_uint8 *so
         }
 
         /* Allocate event list */
-        song->channels[i].event_list = (organya_event *)ORG_MALLOC(song->channels[i].event_count * sizeof(organya_event));
+        song->channels[i].event_capacity = organya_internal_next_pow_2(song->channels[i].event_count);
+        song->channels[i].event_list = (organya_event *)ORG_MALLOC(song->channels[i].event_capacity * sizeof(organya_event));
         if (song->channels[i].event_list == NULL)
         {
             organya_song_clean(song);
@@ -1442,6 +1554,139 @@ ORG_API organya_result organya_song_save_file(organya_song *song, const char *fi
 }
 
 #endif
+
+ORG_API size_t organya_song_get_event_count(organya_song *song, org_uint8 channel)
+{
+    return song == NULL ? 0 : song->channels[channel].event_count;
+}
+
+ORG_API org_bool organya_song_has_event(organya_song *song, org_uint8 channel, org_int32 position)
+{
+    if (song == NULL)
+    {
+        return ORG_FALSE;
+    }
+
+    return organya_internal_song_get_event_index(song, channel, position) != (size_t)-1;
+}
+
+ORG_API organya_result organya_song_get_event(organya_song *song, org_uint8 channel, org_int32 position, organya_event *out_event)
+{
+    size_t index;
+
+    if (song == NULL || out_event == NULL)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    index = organya_internal_song_get_event_index(song, channel, position);
+    if (index == (size_t)-1)
+    {
+        return ORG_RESULT_NOT_FOUND;
+    }
+
+    *out_event = song->channels[channel].event_list[index];
+    return ORG_RESULT_SUCCESS;
+}
+
+ORG_API organya_result organya_song_set_event(organya_song *song, org_uint8 channel, const organya_event *event)
+{
+    size_t i;
+    org_bool has = ORG_FALSE;
+    organya_event *new;
+
+    for (i = 0; i < song->channels[channel].event_count; ++i)
+    {
+        organya_event *ev = &song->channels[channel].event_list[i];
+
+        if (ev != NULL)
+        {
+            if (event->position == ev->position)
+            {
+                has = ORG_TRUE;
+                break;
+            }
+            if (event->position < ev->position)
+            {
+                break;
+            }
+        }
+    }
+
+    if (!has)
+    {
+        if (song->channels[channel].event_count + 1 > song->channels[channel].event_capacity)
+        {
+            organya_event *ev = ORG_REALLOC(song->channels[channel].event_list, song->channels[channel].event_capacity * 2 * sizeof(organya_event));
+            if (ev == NULL)
+            {
+                return ORG_RESULT_MEMORY_ERROR;
+            }
+
+            song->channels[channel].event_list = ev;
+            song->channels[channel].event_capacity *= 2;
+        }
+
+        if (i < song->channels[channel].event_count)
+        {
+            memmove(&song->channels[channel].event_list[i + 1], &song->channels[channel].event_list[i],
+                    (song->channels[channel].event_count - i) * sizeof(organya_event));
+        }
+
+        song->channels[channel].event_count++;
+        has = ORG_TRUE;
+    }
+
+    new = &song->channels[channel].event_list[i];
+
+    new->position = event->position;
+    new->pitch = (event->pitch >= 96 && event->pitch < ORG_PROPERTY_NOT_USED) ? ORG_PROPERTY_NOT_USED : event->pitch;
+    new->length = (event->length == 0 || event->pitch == ORG_PROPERTY_NOT_USED) ? 1 : event->length;
+    new->volume = event->volume;
+    new->pan = (event->pan >= 13 && event->pan < ORG_PROPERTY_NOT_USED) ? ORG_PROPERTY_NOT_USED : event->pan;
+
+    if (new->pitch != ORG_PROPERTY_NOT_USED)
+    {
+        size_t j = i;
+        while (j-- > 0)
+        {
+            organya_event *ev = &song->channels[channel].event_list[j];
+            if (ev->pitch == ORG_PROPERTY_NOT_USED)
+            {
+                continue;
+            }
+
+            if (ev->position + ev->length > new->position)
+            {
+                ev->length = new->position - ev->position;
+            }
+        }
+    }
+
+    return ORG_RESULT_SUCCESS;
+}
+
+ORG_API organya_result organya_song_remove_event(organya_song *song, org_uint8 channel, org_int32 position)
+{
+    size_t index;
+
+    if (song == NULL)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    index = organya_internal_song_get_event_index(song, channel, position);
+    if (index == (size_t)-1)
+    {
+        return ORG_RESULT_NOT_FOUND;
+    }
+
+    --song->channels[channel].event_count;
+    memmove(&song->channels[channel].event_list[index], &song->channels[channel].event_list[index + 1],
+            (song->channels[channel].event_count - index) * sizeof(organya_event));
+
+    return ORG_RESULT_SUCCESS;
+}
 
 ORG_API void *organya_song_get_metadata_chunk(organya_song *song, org_uint32 label, size_t *out_length)
 {
