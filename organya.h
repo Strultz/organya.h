@@ -3389,12 +3389,7 @@ ORG_API organya_result organya_context_set_song_settings(organya_context *contex
 
     for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
     {
-        needs_update[i] = ORG_FALSE;
-
-        if (context->song.channels[i].instrument != song->channels[i].instrument || (i < ORG_MELODY_CHANNEL_COUNT && context->song.channels[i].pizzicato != song->channels[i].pizzicato))
-        {
-            needs_update[i] = ORG_TRUE;
-        }
+        needs_update[i] = context->song.channels[i].instrument != song->channels[i].instrument || (i < ORG_MELODY_CHANNEL_COUNT && context->song.channels[i].pizzicato != song->channels[i].pizzicato);
     }
 
     organya_song_set_settings(&context->song, song);
