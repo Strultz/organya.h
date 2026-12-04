@@ -97,6 +97,9 @@ int main(int argc, char *argv[])
     file_write_u32(file, 0x61746164); /* "data" */
     file_write_u32(file, stream_size); /* "data" length */
 
+    /* Start playback */
+    organya_context_resume(&ctx);
+
     /* Generate samples */
     while (num_samples > 0)
     {

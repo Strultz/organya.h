@@ -352,6 +352,16 @@ ORG_API organya_result organya_song_set_event(organya_song *song, size_t channel
 ORG_API organya_result organya_song_remove_event(organya_song *song, size_t channel, org_int32 position);
 
 /**
+ * Copies the settings of another song into this one. This does not copy metadata or event data.
+ *
+ * @param dst Pointer to the organya_song structure
+ * @param src Pointer to the song to copy the settings from
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_set_settings(organya_song *dst, const organya_song *src);
+
+/**
  * Gets a metadata chunk by its label.
  *
  * @param song Pointer to the organya_song structure
@@ -726,6 +736,7 @@ ORG_API void organya_context_resume(organya_context *context);
 
 /**
  * Starts testing a single note.
+ * Requires that the context is currently paused.
  *
  * @param context Pointer to the organya_context structure
  * @param channel Channel for the note to play on
@@ -737,11 +748,23 @@ ORG_API void organya_context_start_note(organya_context *context, size_t channel
 
 /**
  * Stops testing a single note.
+ * Requires that the context is currently paused.
  *
  * @param context Pointer to the organya_context structure
  * @param channel Channel of the note to stop
 **/
 ORG_API void organya_context_stop_note(organya_context *context, size_t channel);
+
+/**
+ * Copies the settings of a song into the context. This does not copy metadata or event data.
+ * Requires that the context is currently paused.
+ *
+ * @param context Pointer to the organya_context structure
+ * @param song Pointer to the song to copy the settings from
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_context_set_song_settings(organya_context *context, const organya_song *song);
 
 /**
  * Ticks the internal Organya player.
@@ -1830,6 +1853,31 @@ ORG_API organya_result organya_song_remove_event(organya_song *song, size_t chan
     return ORG_RESULT_SUCCESS;
 }
 
+ORG_API organya_result organya_song_set_settings(organya_song *dst, const organya_song *src)
+{
+    size_t i;
+
+    if (dst == NULL || src == NULL)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    dst->tempo_ms = src->tempo_ms;
+    dst->beats = src->beats;
+    dst->steps = src->steps;
+    dst->repeat_start = src->repeat_start;
+    dst->repeat_end = src->repeat_end;
+
+    for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
+    {
+        dst->channels[i].instrument = src->channels[i].instrument;
+        dst->channels[i].finetune = src->channels[i].finetune;
+        dst->channels[i].pizzicato = src->channels[i].pizzicato;
+    }
+
+    return ORG_RESULT_SUCCESS;
+}
+
 ORG_API void *organya_song_get_metadata_chunk(organya_song *song, org_uint32 label, size_t *out_length)
 {
     size_t i;
@@ -1952,40 +2000,41 @@ ORG_API void *organya_song_set_metadata_chunk(organya_song *song, org_uint32 lab
 
 /* organya_context */
 
-ORG_PRIVATE organya_result organya_internal_context_load_instruments(organya_context *context, org_bool force_percussion)
+ORG_PRIVATE organya_result organya_internal_context_load_instrument(organya_context *context, size_t channel, org_bool force_percussion)
 {
     organya_result result;
-    size_t i, j, k;
+    size_t i, j;
     size_t sample_count;
     size_t wave_index;
 
     const org_uint8 *percussion_data;
+    org_uint8 instrument;
 
     if (!context->has_sounds)
     {
         return ORG_RESULT_ERROR;
     }
 
-    for (i = 0; i < ORG_MELODY_CHANNEL_COUNT; ++i)
+    if (channel < ORG_MELODY_CHANNEL_COUNT)
     {
-        for (j = 0; j < 8; ++j)
+        for (i = 0; i < 8; ++i)
         {
-            sample_count = organya_wave_size_table[j];
+            sample_count = organya_wave_size_table[i];
 
             /* Increase the sound length if pizzicato is enabled.
              * Otherwise it will just sound like a pop. */
-            if (context->song.channels[i].pizzicato)
+            if (context->song.channels[channel].pizzicato)
             {
-                sample_count *= (4 + j * 4);
+                sample_count *= (4 + i * 4);
             }
 
-            for (k = 0; k < 2; ++k)
+            for (j = 0; j < 2; ++j)
             {
                 /* Delete old sound if there is one */
-                organya_internal_sound_deinit(&context->melody_index[i].sounds[j][k]);
+                organya_internal_sound_deinit(&context->melody_index[channel].sounds[i][j]);
 
                 /* Create sound object */
-                result = organya_internal_sound_init(&context->melody_index[i].sounds[j][k], context, sample_count);
+                result = organya_internal_sound_init(&context->melody_index[channel].sounds[i][j], context, sample_count);
                 if (result != ORG_RESULT_SUCCESS)
                 {
                     return result;
@@ -1995,59 +2044,80 @@ ORG_PRIVATE organya_result organya_internal_context_load_instruments(organya_con
             /* Load waveform into sound */
             wave_index = 0;
 
-            for (k = 0; k < sample_count; ++k)
+            for (j = 0; j < sample_count; ++j)
             {
                 /* Set both sound's samples */
-                context->melody_index[i].sounds[j][0].data[k] = context->melody_index[i].sounds[j][1].data[k] =
-                        context->melody_wave_data[context->song.channels[i].instrument * 0x100 + wave_index];
+                context->melody_index[channel].sounds[i][0].data[j] = context->melody_index[channel].sounds[i][1].data[j] =
+                        context->melody_wave_data[context->song.channels[channel].instrument * 0x100 + wave_index];
 
-                wave_index = (wave_index + (0x100 / organya_wave_size_table[j])) & 0xFF;
+                wave_index = (wave_index + (0x100 / organya_wave_size_table[i])) & 0xFF;
             }
         }
+
+        return ORG_RESULT_SUCCESS;
     }
 
-    for (i = 0; i < ORG_PERCUSSION_CHANNEL_COUNT; ++i)
+    channel -= ORG_MELODY_CHANNEL_COUNT;
+
+    if (context->compat_flags & ORG_COMPAT_CS_PERCUSSION && !force_percussion && context->percussion_index[channel].sound.data != NULL)
     {
-        org_uint8 instrument;
+        return ORG_RESULT_SUCCESS;
+    }
 
-        if (context->compat_flags & ORG_COMPAT_CS_PERCUSSION && !force_percussion && context->percussion_index[i].sound.data != NULL)
-        {
-            continue;
-        }
+    if (context->compat_flags & ORG_COMPAT_CS_PERCUSSION)
+    {
+        instrument = organya_default_percussion[channel];
+    }
+    else
+    {
+        instrument = context->song.channels[ORG_MELODY_CHANNEL_COUNT + channel].instrument;
+    }
 
-        if (context->compat_flags & ORG_COMPAT_CS_PERCUSSION)
-        {
-            instrument = organya_default_percussion[i];
-        }
-        else
-        {
-            instrument = context->song.channels[ORG_MELODY_CHANNEL_COUNT + i].instrument;
-        }
+    percussion_data = context->percussion_wave_data[instrument].data;
 
-        percussion_data = context->percussion_wave_data[instrument].data;
+    if (percussion_data == NULL)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
 
-        if (percussion_data == NULL)
-        {
-            continue;
-        }
+    /* Read sound length */
+    sample_count = context->percussion_wave_data[instrument].length;
 
-        /* Read sound length */
-        sample_count = context->percussion_wave_data[instrument].length;
+    /* Delete old sound if there is one */
+    organya_internal_sound_deinit(&context->percussion_index[channel].sound);
 
-        /* Delete old sound if there is one */
-        organya_internal_sound_deinit(&context->percussion_index[i].sound);
+    /* Create sound object */
+    result = organya_internal_sound_init(&context->percussion_index[channel].sound, context, sample_count);
+    if (result != ORG_RESULT_SUCCESS)
+    {
+        return result;
+    }
 
-        /* Create sound object */
-        result = organya_internal_sound_init(&context->percussion_index[i].sound, context, sample_count);
+    /* Read percussion samples */
+    for (i = 0; i < sample_count; ++i)
+    {
+        context->percussion_index[channel].sound.data[i] = percussion_data[i] + 0x80;
+    }
+
+    return ORG_RESULT_SUCCESS;
+}
+
+ORG_PRIVATE organya_result organya_internal_context_load_instruments(organya_context *context, org_bool force_percussion)
+{
+    size_t i;
+    organya_result result;
+
+    if (!context->has_sounds)
+    {
+        return ORG_RESULT_ERROR;
+    }
+
+    for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
+    {
+        result = organya_internal_context_load_instrument(context, i, force_percussion);
         if (result != ORG_RESULT_SUCCESS)
         {
             return result;
-        }
-
-        /* Read percussion samples */
-        for (j = 0; j < sample_count; ++j)
-        {
-            context->percussion_index[i].sound.data[j] = percussion_data[j] + 0x80;
         }
     }
 
@@ -3299,6 +3369,49 @@ ORG_API void organya_context_stop_note(organya_context *context, size_t channel)
             context->percussion_index[i].pitch = ORG_PROPERTY_NOT_USED;
         }
     }
+}
+
+ORG_API organya_result organya_context_set_song_settings(organya_context *context, const organya_song *song)
+{
+    size_t i;
+    org_bool needs_update[ORG_CHANNEL_COUNT];
+    organya_result result;
+
+    if (context == NULL || song == NULL)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    if (!context->paused)
+    {
+        return ORG_RESULT_ERROR;
+    }
+
+    for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
+    {
+        needs_update[i] = ORG_FALSE;
+
+        if (context->song.channels[i].instrument != song->channels[i].instrument || (i < ORG_MELODY_CHANNEL_COUNT && context->song.channels[i].pizzicato != song->channels[i].pizzicato))
+        {
+            needs_update[i] = ORG_TRUE;
+        }
+    }
+
+    organya_song_set_settings(&context->song, song);
+
+    for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
+    {
+        if (needs_update[i])
+        {
+            result = organya_internal_context_load_instrument(context, i, ORG_FALSE);
+            if (result != ORG_RESULT_SUCCESS)
+            {
+                return result;
+            }
+        }
+    }
+
+    return ORG_RESULT_SUCCESS;
 }
 
 ORG_API void organya_context_tick(organya_context *context)

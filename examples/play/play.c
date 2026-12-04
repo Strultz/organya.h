@@ -84,6 +84,9 @@ int main(int argc, char *argv[])
     /* Start the miniaudio device */
     ma_device_start(&device);
 
+    /* Start playback */
+    organya_context_resume(&ctx);
+
     puts("Playing.");
     while (1) {}
 
