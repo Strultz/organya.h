@@ -3330,8 +3330,6 @@ ORG_API void organya_context_start_note(organya_context *context, size_t channel
 
 ORG_API void organya_context_stop_note(organya_context *context, size_t channel)
 {
-    size_t i, j;
-
     if (context == NULL || !context->has_sounds || !context->paused || channel >= ORG_CHANNEL_COUNT)
     {
         return;
