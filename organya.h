@@ -1,11 +1,11 @@
-/*  organya.h v1.05-dev
+/*  organya.h v1.05
     Author: Strultz
 
 # organya.h
 
 ## Description
 
-organya.h is a simple C89 library for reading and decoding Organya music (.org files).
+organya.h is a simple C89 library for decoding and editing Organya music (.org files).
 
 Organya is a sequenced music format created in 1999 by Studio Pixel. It is the predecessor to PxTone
 and was used in games such as Cave Story, Azarashi (2001 version), STARGAZER, and more.
@@ -17,6 +17,8 @@ before including the header in one .c file to create the implementation.
 You should also link with `-lm` on Linux/BSD systems.
 
 ## Example
+
+### Playback
 
 ```c
 #define ORGANYA_IMPLEMENTATION
@@ -31,6 +33,8 @@ int main()
         // Handle the error here
         return -1;
     }
+    // Alternatively, you can use organya_context_init_ex() with flags from
+    // organya_compat_flags to sound like a specific player, such as Cave Story.
 
     // Set everything up (these are the default settings):
     organya_context_set_sample_rate(&ctx, 44100);
@@ -54,8 +58,10 @@ int main()
         organya_context_deinit(&ctx);
         return -1;
     }
-    // Alternatively, you can load both of these directly from some pointer using
-    // organya_context_read_soundbank() and organya_context_read_song().
+    // Alternatively, you can load both of these directly from some pointer
+    // using organya_context_read_soundbank() and organya_context_read_song().
+    // If you have an existing organya_song, you can copy it into the context
+    // using organya_context_set_song().
 
     // Playback is paused at first, so unpause it:
     organya_context_resume(&ctx);
@@ -66,12 +72,115 @@ int main()
     // output_buffer should be at least num_samples * sizeof(output_format) * 2
     // long.
     organya_context_generate_samples(&ctx, (void *)output_buffer, num_samples);
+    // While the song plays, you can use organya_context_seek(),
+    // organya_context_set_mute(), and organya_context_set_fadeout().
+    // You can also use organya_context_get_position() and
+    // organya_context_get_playback_status() to query playback status, or
+    // organya_context_get_song_comments() to read the comments of the song.
 
     // When you're done, deinitialize and free everything.
     organya_context_deinit(&ctx);
     return 0;
 }
 ```
+
+### Editing
+
+```c
+#define ORGANYA_IMPLEMENTATION
+#include "organya.h"
+
+int main()
+{
+    // Create an empty song:
+    organya_song song;
+    if (organya_song_init(&song) != ORG_RESULT_SUCCESS)
+    {
+        // Handle the error here
+        return -1;
+    }
+    // Alternatively, you can load an existing song using
+    // organya_song_load_file() or organya_song_read().
+
+    // Change the song and channel settings:
+    song.tempo_ms = 100;
+    song.repeat_start = 0;
+    song.repeat_end = 64;
+    song.channels[0].instrument = 22;
+    song.channels[0].pizzicato = ORG_TRUE;
+
+    // Add a note to channel 0:
+    organya_event event;
+    event.position = 0;
+    event.pitch = 48;
+    event.length = 4;
+    event.volume = ORG_DEFAULT_VOLUME;
+    event.pan = ORG_DEFAULT_PAN;
+    if (organya_song_set_event(&song, 0, &event) != ORG_RESULT_SUCCESS)
+    {
+        // Handle the error here
+        organya_song_deinit(&song);
+        return -1;
+    }
+    // If an event already exists at event.position, it will be replaced.
+    // The length of the note may be truncated if there is another note after
+    // it. Adding a note may also truncate the length of a note before it.
+
+    // Events can also change only the volume or the pan, without a note:
+    event.position = 2;
+    event.pitch = ORG_PROPERTY_NOT_USED;
+    event.volume = 120;
+    event.pan = ORG_PROPERTY_NOT_USED;
+    if (organya_song_set_event(&song, 0, &event) != ORG_RESULT_SUCCESS)
+    {
+        // Handle the error here
+        organya_song_deinit(&song);
+        return -1;
+    }
+    // Note: The maximum number of events a single channel can have is 65535.
+    // This is a limitation of the Organya file format.
+    // Additionally, most Organya players will either refuse to load, or even
+    // crash, if a channel contains more than 4096 events, so keep that in mind.
+
+    // Read a channel's events, which are sorted by position:
+    for (i = 0; i < organya_song_get_event_count(&song, 0); ++i)
+    {
+        organya_song_get_event_at(&song, 0, i, &event);
+        // Do something with the event here
+    }
+
+    // Remove an event by its position:
+    organya_song_remove_event(&song, 0, 2);
+
+    // Set the song's comments:
+    organya_song_set_title(&song, "My Song");
+    organya_song_set_artist(&song, "Me");
+    organya_song_set_version(&song, "organya.h");
+    organya_song_set_comments(&song, "This is my Organya song. Created using organya.h's editing API.");
+
+    // When you're done editing, you can save the song to a file:
+    if (organya_song_save_file(&song, "path/to/file.org", ORG_FALSE) != ORG_RESULT_SUCCESS)
+    {
+        // Handle the error here
+        organya_song_deinit(&song);
+        return -1;
+    }
+    // Alternatively, you can write it to some pointer using
+    // organya_song_write(). Use organya_song_get_write_length() to get the
+    // file size beforehand.
+
+    // To play the song, copy it into a context using
+    // organya_context_set_song(). Changing the song afterwards does not change
+    // the context's copy.
+
+    // When you're done, deinitialize and free everything.
+    organya_song_deinit(&song);
+    return 0;
+}
+```
+
+For more information, see the examples folder in the organya.h repository,
+or see the functions defined in this file.
 
 See bottom of file for license information.
 */
@@ -527,7 +636,7 @@ enum organya_compat_flags
     ORG_COMPAT_NO_SOUND_LOOP_BUG    = 1 << 10   /* Disable DirectSound bug where setting a sound's looping to false does not work in specific cases. */
 };
 
-/* Compatiblity presets for specific players. Note that some of these require different soundbanks to sound correct. */
+/* Compatibility presets for specific players. Note that some of these require different soundbanks to sound correct. */
 #define ORG_COMPAT_DEFAULT (0)
 #define ORG_COMPAT_CAVE_STORY (ORG_COMPAT_CS_PIZZICATO_BUG | ORG_COMPAT_CS_VOLUME_BUG | ORG_COMPAT_CS_PERCUSSION | ORG_COMPAT_LEGACY_PAUSING)
 #define ORG_COMPAT_ORGMAKER_1_0 (ORG_COMPAT_LEGACY_VOLUME | ORG_COMPAT_1_0_NOTE_CHANGE | ORG_COMPAT_1_0_VOLUME_BUG | ORG_COMPAT_LEGACY_PAUSING)
@@ -611,6 +720,8 @@ typedef struct organya_context
     float volume;
     org_uint32 sample_rate;
     organya_interpolation interpolation;
+    double sinc_window_cos[2 * ORG_LANCZOS_WINDOW];
+    double sinc_window_sin[2 * ORG_LANCZOS_WINDOW];
     organya_output_format output_format;
     org_bool paused;
     org_bool dither_output;
@@ -938,8 +1049,6 @@ ORG_API size_t organya_context_generate_samples(organya_context *context, void *
 
 #define ORG_CLAMP(a, n, x) ((a) > (x) ? (x) : ((a) < (n) ? (n) : (a)))
 #define ORG_MOD_CLAMP(a, x, y) ((a) >= (x) ? (a) - (x) : ((a) < (y) ? ((a) - (y)) + (x) : (a)))
-
-#define ORG_SINC(x) (sin(x) / (x))
 
 #define ORG_READ_8_LE(p)    ((org_uint8)((p)[0]))
 #define ORG_READ_16_LE(p)   ((org_uint16)(((org_uint32)(p)[1] << 8) | ((p)[0])))
@@ -1402,7 +1511,7 @@ ORG_API organya_result organya_song_read(organya_song *song, const org_uint8 *so
             /* Note panning goes from 0-12, or 255 if there is no panning there */
             if (song->channels[i].events.data[j].pan > ORG_MAX_PAN && song->channels[i].events.data[j].pan != ORG_PROPERTY_NOT_USED)
             {
-                song->channels[i].events.data[j].pan = ORG_DEFAULT_PAN;
+                song->channels[i].events.data[j].pan = ORG_PROPERTY_NOT_USED;
             }
         }
 
@@ -1924,7 +2033,7 @@ ORG_API organya_result organya_song_set_event(organya_song *song, size_t channel
 
     new_event->position = event->position;
     new_event->pitch = (event->pitch > ORG_MAX_PITCH && event->pitch < ORG_PROPERTY_NOT_USED) ? ORG_PROPERTY_NOT_USED : event->pitch;
-    new_event->length = (event->length == 0 || event->pitch == ORG_PROPERTY_NOT_USED) ? 1 : event->length;
+    new_event->length = (event->length == 0 || new_event->pitch == ORG_PROPERTY_NOT_USED) ? 1 : event->length;
     new_event->volume = event->volume;
     new_event->pan = (event->pan > ORG_MAX_PAN && event->pan < ORG_PROPERTY_NOT_USED) ? ORG_PROPERTY_NOT_USED : event->pan;
 
@@ -3107,6 +3216,18 @@ ORG_API void organya_context_set_interpolation(organya_context *context, organya
 
     context->interpolation = interpolation;
 
+    if (interpolation == ORG_INTERPOLATION_SINC)
+    {
+        org_int32 k;
+
+        for (k = -ORG_LANCZOS_WINDOW + 1; k <= ORG_LANCZOS_WINDOW; ++k)
+        {
+            double angle = ORG_PI * k / ORG_LANCZOS_WINDOW;
+            context->sinc_window_cos[k + ORG_LANCZOS_WINDOW - 1] = cos(angle);
+            context->sinc_window_sin[k + ORG_LANCZOS_WINDOW - 1] = sin(angle);
+        }
+    }
+
     /* Update all sounds data */
     organya_internal_context_set_sound_settings(context);
 }
@@ -4253,15 +4374,29 @@ ORG_HOT ORG_PRIVATE void organya_internal_sound_generate_samples(struct organya_
                     float t;
                     float sample_out;
 
+                    double sin_s = sin(ORG_PI * sound->sub_position);
+                    double a = ORG_PI * sound->sub_position / ORG_LANCZOS_WINDOW;
+                    double sin_a = sin(a);
+                    double cos_a = cos(a);
+
                     margin = sound->ring - ORG_LANCZOS_WINDOW;
                     sample_out = 0;
 
                     for (k = -ORG_LANCZOS_WINDOW + 1; k <= ORG_LANCZOS_WINDOW; ++k)
                     {
+                        org_int32 tap = k + ORG_LANCZOS_WINDOW - 1;
+                        double weight = 1.0;
+
                         sample_in = sound->samples[ORG_MOD_CLAMP(margin + k, ORG_MAX_TAPS, 0)];
 
                         t = (float)(ORG_PI * (sound->sub_position - k));
-                        sample_out = (float)(sample_out + sample_in * (t == 0.0F ? 1.0F : (ORG_SINC(t) * ORG_SINC(t / ORG_LANCZOS_WINDOW))));
+                        if (t != 0.0F)
+                        {
+                            double sin_t = (k & 1) ? -sin_s : sin_s;
+                            double sin_window = sin_a * sound->context->sinc_window_cos[tap] - cos_a * sound->context->sinc_window_sin[tap];
+                            weight = (sin_t / t) * (sin_window / (t / ORG_LANCZOS_WINDOW));
+                        }
+                        sample_out = (float)(sample_out + sample_in * weight);
                     }
 
                     sample_mixed = sample_out;

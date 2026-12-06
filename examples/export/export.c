@@ -66,6 +66,12 @@ int main(int argc, char *argv[])
 
     /* Get number of samples */
     num_samples = organya_context_get_playback_length(&ctx, 1);
+    if (num_samples > (0xFFFFFFFF - 50) / (sizeof(float) * 2))
+    {
+        puts("Song is too long to export");
+        organya_context_deinit(&ctx);
+        return EXIT_FAILURE;
+    }
     stream_size = sizeof(float) * num_samples * 2;
 
     printf("Exporting to file %s\n", argc < 4 ? "./out.wav" : argv[3]);
@@ -80,16 +86,20 @@ int main(int argc, char *argv[])
 
     /* Write .wav header */
     file_write_u32(file, 0x46464952); /* "RIFF" */
-    file_write_u32(file, 36 + stream_size); /* "RIFF" length */
+    file_write_u32(file, 50 + stream_size); /* "RIFF" length */
     file_write_u32(file, 0x45564157); /* "WAVE" */
     file_write_u32(file, 0x20746D66); /* "fmt " */
-    file_write_u32(file, 0x10); /* "fmt " length */
+    file_write_u32(file, 0x12); /* "fmt " length */
     file_write_u16(file, 3); /* Floating-point PCM format */
     file_write_u16(file, 2); /* 2 channels for stereo */
     file_write_u32(file, SAMPLE_RATE); /* Samples per second */
     file_write_u32(file, SAMPLE_RATE * sizeof(float) * 2); /* Bytes per second */
     file_write_u16(file, 8); /* Bytes per sample */
     file_write_u16(file, 32); /* Bits per sample */
+    file_write_u16(file, 0); /* Extension size */
+    file_write_u32(file, 0x74636166); /* "fact" */
+    file_write_u32(file, 4); /* "fact" length */
+    file_write_u32(file, num_samples); /* Samples per channel */
     file_write_u32(file, 0x61746164); /* "data" */
     file_write_u32(file, stream_size); /* "data" length */
 
@@ -106,6 +116,7 @@ int main(int argc, char *argv[])
     }
 
     fclose(file);
+    organya_context_deinit(&ctx);
 
     return EXIT_SUCCESS;
 }

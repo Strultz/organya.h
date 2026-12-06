@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 
 #define ORGANYA_IMPLEMENTATION
 #include "organya.h"
@@ -23,7 +24,8 @@ int main(int argc, char *argv[])
     ma_device device;
     ma_device_config config;
     organya_comments *comments;
-    char *last_forward, *last_back;
+    char *last_forward, *last_back, *file_name;
+    int key;
 
     /* Check if args are invalid */
     if (argc < 2)
@@ -79,24 +81,39 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    /* Start the miniaudio device */
-    ma_device_start(&device);
-
     /* Start playback */
     organya_context_resume(&ctx);
 
+    /* Start the miniaudio device */
+    ma_device_start(&device);
+
     last_forward = strrchr(argv[1], '/');
     last_back = strrchr(argv[1], '\\');
+    file_name = argv[1];
+    if (last_forward != NULL && (last_back == NULL || last_forward > last_back))
+    {
+        file_name = last_forward + 1;
+    }
+    else if (last_back != NULL)
+    {
+        file_name = last_back + 1;
+    }
     comments = organya_context_get_song_comments(&ctx);
 
     printf("\nNow playing:\n%s - %s\n%s\n\n%s\n\nType C to close.\n",
         comments->artist[0] ? comments->artist : "Unknown Artist",
-        comments->title[0] ? comments->title : (((last_forward > last_back) ? last_forward : last_back) + 1),
+        comments->title[0] ? comments->title : file_name,
         comments->version[0] ? comments->version : "Unknown Version",
         comments->text ? comments->text : "No comments"
     );
 
-    while (1) {}
+    do
+    {
+        key = getchar();
+    } while (key != 'C' && key != 'c' && key != EOF);
+
+    ma_device_uninit(&device);
+    organya_context_deinit(&ctx);
 
     return EXIT_SUCCESS;
 }
