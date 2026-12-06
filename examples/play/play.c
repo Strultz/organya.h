@@ -22,6 +22,8 @@ int main(int argc, char *argv[])
 {
     ma_device device;
     ma_device_config config;
+    organya_comments *comments;
+    char *last_forward, *last_back;
 
     /* Check if args are invalid */
     if (argc < 2)
@@ -42,14 +44,14 @@ int main(int argc, char *argv[])
     /* Initialize device */
     if (ma_device_init(NULL, &config, &device) != MA_SUCCESS)
     {
-        puts("Error!");
+        puts("Failed to initialize audio device");
         return EXIT_FAILURE;
     }
 
     /* Create Organya context */
     if (organya_context_init(&ctx) != ORG_RESULT_SUCCESS)
     {
-        puts("Error!");
+        puts("Failed to initialize Organya");
         ma_device_uninit(&device);
         return EXIT_FAILURE;
     }
@@ -60,22 +62,18 @@ int main(int argc, char *argv[])
     organya_context_set_volume(&ctx, 1);
 
     /* Load soundbank from file */
-    printf("Loading soundbank %s\n", argc < 3 ? "./default.wdb" : argv[2]);
-
     if (organya_context_load_soundbank_file(&ctx, argc < 3 ? "./default.wdb" :argv[2]) != ORG_RESULT_SUCCESS)
     {
-        puts("Error!");
+        printf("Failed to load soundbank %s\n", argc < 3 ? "./default.wdb" : argv[2]);
         ma_device_uninit(&device);
         organya_context_deinit(&ctx);
         return EXIT_FAILURE;
     }
 
     /* Load .org file */
-    printf("Loading song %s\n", argv[1]);
-
     if (organya_context_load_song_file(&ctx, argv[1]) != ORG_RESULT_SUCCESS)
     {
-        puts("Error!");
+        printf("Failed to load song %s\n", argv[1]);
         ma_device_uninit(&device);
         organya_context_deinit(&ctx);
         return EXIT_FAILURE;
@@ -87,7 +85,17 @@ int main(int argc, char *argv[])
     /* Start playback */
     organya_context_resume(&ctx);
 
-    puts("Playing.");
+    last_forward = strrchr(argv[1], '/');
+    last_back = strrchr(argv[1], '\\');
+    comments = organya_context_get_song_comments(&ctx);
+
+    printf("\nNow playing:\n%s - %s\n%s\n\n%s\n\nType C to close.\n",
+        comments->artist[0] ? comments->artist : "Unknown Artist",
+        comments->title[0] ? comments->title : (((last_forward > last_back) ? last_forward : last_back) + 1),
+        comments->version[0] ? comments->version : "Unknown Version",
+        comments->text ? comments->text : "No comments"
+    );
+
     while (1) {}
 
     return EXIT_SUCCESS;

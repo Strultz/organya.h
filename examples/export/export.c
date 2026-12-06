@@ -39,7 +39,7 @@ int main(int argc, char *argv[])
     /* Create Organya context */
     if (organya_context_init(&ctx) != ORG_RESULT_SUCCESS)
     {
-        puts("Error!");
+        puts("Failed to initialize Organya");
         return EXIT_FAILURE;
     }
 
@@ -49,21 +49,17 @@ int main(int argc, char *argv[])
     organya_context_set_volume(&ctx, 1);
 
     /* Load soundbank from file */
-    printf("Loading soundbank %s\n", argc < 3 ? "./default.wdb" : argv[2]);
-
     if (organya_context_load_soundbank_file(&ctx, argc < 3 ? "./default.wdb" : argv[2]) != ORG_RESULT_SUCCESS)
     {
-        puts("Error!");
+        printf("Failed to load soundbank %s\n", argc < 3 ? "./default.wdb" : argv[2]);
         organya_context_deinit(&ctx);
         return EXIT_FAILURE;
     }
 
     /* Load .org file */
-    printf("Loading song %s\n", argv[1]);
-
     if (organya_context_load_song_file(&ctx, argv[1]) != ORG_RESULT_SUCCESS)
     {
-        puts("Error!");
+        printf("Failed to load song %s\n", argv[1]);
         organya_context_deinit(&ctx);
         return EXIT_FAILURE;
     }
@@ -77,7 +73,7 @@ int main(int argc, char *argv[])
     file = fopen(argc < 4 ? "./out.wav" : argv[3], "wb");
     if (file == NULL)
     {
-        puts("Error!");
+        puts("Failed to open file");
         organya_context_deinit(&ctx);
         return EXIT_FAILURE;
     }
