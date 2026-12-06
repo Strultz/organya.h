@@ -179,5 +179,5 @@ int main()
 }
 ```
 
-For more information, see the examples folder in the organya.h repository,
+For more information, see the examples folder in this repository,
 or see the functions defined in organya.h.
