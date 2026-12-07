@@ -3926,14 +3926,16 @@ ORG_API void organya_context_tick(organya_context *context)
         /* Tick note length */
         if (context->melody_index[i].ticks == 0)
         {
-            if (context->melody_index[i].status.pitch != ORG_PROPERTY_NOT_USED
-                    && (!context->song.channels[i].pizzicato || context->compat_flags & ORG_COMPAT_CS_PIZZICATO_BUG))
+            if (context->melody_index[i].status.pitch != ORG_PROPERTY_NOT_USED)
             {
-                /* Stop old sound */
-                organya_internal_sound_play(
-                    &context->melody_index[i].sounds[context->melody_index[i].status.pitch / 12][context->melody_index[i].alt],
-                    ORG_FALSE
-                );
+                if (!context->song.channels[i].pizzicato || context->compat_flags & ORG_COMPAT_CS_PIZZICATO_BUG)
+                {
+                    /* Stop old sound */
+                    organya_internal_sound_play(
+                        &context->melody_index[i].sounds[context->melody_index[i].status.pitch / 12][context->melody_index[i].alt],
+                        ORG_FALSE
+                    );
+                }
 
                 context->melody_index[i].status.pitch = ORG_PROPERTY_NOT_USED;
             }
