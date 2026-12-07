@@ -1,4 +1,4 @@
-/*  organya.h v1.05
+/*  organya.h v1.05.1
     Author: Strultz
 
 # organya.h
@@ -192,6 +192,10 @@ See bottom of file for license information.
 extern "C" {
 #endif
 
+/* organya.h version */
+#define ORGANYA_H_VERSION 10501
+#define ORGANYA_H_VERSION_STRING "v1.05.1"
+
 #include <stddef.h>
 
 #ifdef ORG_USE_STDINT
@@ -252,6 +256,8 @@ typedef org_uint8 org_bool;
 #define ORG_PERCUSSION_CHANNEL_COUNT    8               /* Number of percussion channels */
 
 #define ORG_CHANNEL_COUNT               (ORG_MELODY_CHANNEL_COUNT + ORG_PERCUSSION_CHANNEL_COUNT)
+
+#define ORG_OCTAVE_COUNT                8
 
 #define ORG_PROPERTY_NOT_USED           0xFF            /* Value for event properties that aren't used */
 #define ORG_DEFAULT_VOLUME              200             /* Default volume of notes */
@@ -689,7 +695,7 @@ struct organya_melody
     org_uint8 alt;                       /* Alternate key index */
     org_bool muted;                      /* Channel mute */
 
-    struct organya_internal_sound sounds[8][2]; /* Internal sounds */
+    struct organya_internal_sound sounds[ORG_OCTAVE_COUNT][2]; /* Internal sounds */
 };
 
 struct organya_percussion
@@ -1098,7 +1104,7 @@ ORG_PRIVATE void organya_internal_sound_generate_samples(struct organya_internal
 /* --- Context Handling --- */
 
 /* Constant tables */
-static const org_int16 organya_wave_size_table[8] = {256, 256, 128, 128, 64, 32, 16, 8};
+static const org_int16 organya_wave_size_table[ORG_OCTAVE_COUNT] = {256, 256, 128, 128, 64, 32, 16, 8};
 
 static const org_int16 organya_frequency_table[12] = {262, 277, 294, 311, 330, 349, 370, 392, 415, 440, 466, 494};
 static const double organya_frequency_table_alternate[12] = {
@@ -2398,7 +2404,7 @@ ORG_PRIVATE organya_result organya_internal_context_load_instrument(organya_cont
 
     if (channel < ORG_MELODY_CHANNEL_COUNT)
     {
-        for (i = 0; i < 8; ++i)
+        for (i = 0; i < ORG_OCTAVE_COUNT; ++i)
         {
             sample_count = organya_wave_size_table[i];
 
@@ -2540,7 +2546,7 @@ ORG_PRIVATE void organya_internal_context_set_sound_settings(organya_context *co
     /* Update all melody sounds data */
     for (i = 0; i < ORG_MELODY_CHANNEL_COUNT; ++i)
     {
-        for (j = 0; j < 8; ++j)
+        for (j = 0; j < ORG_OCTAVE_COUNT; ++j)
         {
             for (k = 0; k < 2; ++k)
             {
@@ -2738,8 +2744,8 @@ ORG_PRIVATE void organya_internal_context_set_melody_volume(organya_context *con
     {
         org_uint8 index = context->melody_index[channel].status.pitch / 12;
 
-        org_uint8 channel_index = (org_uint8)(channel + index / 8);
-        org_uint8 sound_index = index % 8;
+        org_uint8 channel_index = (org_uint8)(channel + index / ORG_OCTAVE_COUNT);
+        org_uint8 sound_index = index % ORG_OCTAVE_COUNT;
 
         if (channel_index < ORG_MELODY_CHANNEL_COUNT)
         {
@@ -2781,7 +2787,7 @@ ORG_PRIVATE void organya_internal_context_play_event(organya_context *context, s
             context->melody_index[channel].ticks = event->length;
 
             /* Set frequency */
-            for (i = 0; i < 8; ++i)
+            for (i = 0; i < ORG_OCTAVE_COUNT; ++i)
             {
                 for (j = 0; j < 2; ++j)
                 {
@@ -3349,7 +3355,7 @@ ORG_API void organya_context_unload_song(organya_context *context)
     /* Destroy all melody sounds */
     for (i = 0; i < ORG_MELODY_CHANNEL_COUNT; ++i)
     {
-        for (j = 0; j < 8; ++j)
+        for (j = 0; j < ORG_OCTAVE_COUNT; ++j)
         {
             organya_internal_sound_deinit(&context->melody_index[i].sounds[j][0]);
             organya_internal_sound_deinit(&context->melody_index[i].sounds[j][1]);
@@ -3562,7 +3568,7 @@ ORG_API void organya_context_pause(organya_context *context)
     {
         for (i = 0; i < ORG_MELODY_CHANNEL_COUNT; ++i)
         {
-            for (j = 0; j < 8; ++j)
+            for (j = 0; j < ORG_OCTAVE_COUNT; ++j)
             {
                 organya_internal_sound_stop(&context->melody_index[i].sounds[j][0]);
                 organya_internal_sound_stop(&context->melody_index[i].sounds[j][1]);
@@ -3731,7 +3737,7 @@ ORG_API void organya_context_start_note(organya_context *context, size_t channel
         context->melody_index[channel].status.pitch = pitch;
 
         /* Set frequency */
-        for (i = 0; i < 8; ++i)
+        for (i = 0; i < ORG_OCTAVE_COUNT; ++i)
         {
             for (j = 0; j < 2; ++j)
             {
@@ -4042,7 +4048,7 @@ ORG_API size_t organya_context_generate_samples(organya_context *context, void *
         /* Generate melody samples */
         for (i = 0; i < ORG_MELODY_CHANNEL_COUNT; ++i)
         {
-            for (j = 0; j < 8; ++j)
+            for (j = 0; j < ORG_OCTAVE_COUNT; ++j)
             {
                 if (context->melody_index[i].sounds[j][0].playing || context->melody_index[i].sounds[j][0].silence_timer > 0)
                 {
