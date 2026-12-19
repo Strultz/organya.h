@@ -23,7 +23,7 @@ int main(int argc, char *argv[])
 {
     ma_device device;
     ma_device_config config;
-    organya_comments *comments;
+    const organya_comments *comments;
     char *last_forward, *last_back, *file_name;
     int key;
 
