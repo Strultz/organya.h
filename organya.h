@@ -1,4 +1,4 @@
-/*  organya.h v1.05.2
+/*  organya.h v1.06-dev
     Author: Strultz
 
 # organya.h
@@ -194,8 +194,8 @@ extern "C" {
 #endif
 
 /* organya.h version */
-#define ORGANYA_H_VERSION 10502
-#define ORGANYA_H_VERSION_STRING "v1.05.2"
+#define ORGANYA_H_VERSION 10600
+#define ORGANYA_H_VERSION_STRING "v1.06"
 
 #include <stddef.h>
 
@@ -633,24 +633,25 @@ typedef enum organya_output_format
 enum organya_compat_flags
 {
     ORG_COMPAT_LEGACY_VOLUME        = 1 << 0,   /* From OrgMaker only: Volume was calculated differently and was much louder. */
-    ORG_COMPAT_ALTERNATE_TUNING     = 1 << 1,   /* From OrgMaker 2.x only: Note tuning values were altered. */
+    ORG_COMPAT_2_X_TUNING           = 1 << 1,   /* From OrgMaker 2.x: Note tuning calculation differed. This can alter phasing. */
     ORG_COMPAT_1_0_NOTE_CHANGE      = 1 << 2,   /* From OrgMaker 1.0, 1.1: Note changes had different logic. */
     ORG_COMPAT_1_0_VOLUME_BUG       = 1 << 3,   /* From OrgMaker 1.0, 1.1: Volume events while no note was playing could affect the volume of other channels. */
-    ORG_COMPAT_CS_PIZZICATO_BUG     = 1 << 4,   /* From Cave Story: Pizzicato functionality was broken. */
-    ORG_COMPAT_CS_VOLUME_BUG        = 1 << 5,   /* From Cave Story, OrgView: Volume events at the end of a song would sometimes not work. */
+    ORG_COMPAT_CS_PIZZICATO_BUG     = 1 << 4,   /* From Cave Story: Pizzicato functionality was broken, causing the extended samples to loop. */
+    ORG_COMPAT_CS_VOLUME_BUG        = 1 << 5,   /* From Cave Story, OrgView: Volume events would not work if they were the last event in the channel. */
     ORG_COMPAT_CS_PERCUSSION        = 1 << 6,   /* From Cave Story: The percussion instruments were hard-coded. */
     ORG_COMPAT_NO_VOLUME_RAMP       = 1 << 7,   /* Disable volume ramping, resulting in a click when volumes are changed. */
     ORG_COMPAT_LEGACY_PAUSING       = 1 << 8,   /* Use old method for pausing and resuming music. */
     ORG_COMPAT_EXACT_TIMING         = 1 << 9,   /* Disable DirectSound 10ms timing quantization. */
-    ORG_COMPAT_NO_SOUND_LOOP_BUG    = 1 << 10   /* Disable DirectSound bug where setting a sound's looping to false does not work in specific cases. */
+    ORG_COMPAT_NO_SOUND_LOOP_BUG    = 1 << 10,  /* Disable DirectSound bug where setting a sound's looping to false does not work in specific cases. */
+    ORG_COMPAT_1_X_TUNING           = 1 << 11   /* From OrgMaker 1.x: Note tuning calculation differed. This can alter phasing. */
 };
 
 /* Compatibility presets for specific players. Note that some of these require different soundbanks to sound correct. */
 #define ORG_COMPAT_DEFAULT (0)
 #define ORG_COMPAT_CAVE_STORY (ORG_COMPAT_CS_PIZZICATO_BUG | ORG_COMPAT_CS_VOLUME_BUG | ORG_COMPAT_CS_PERCUSSION | ORG_COMPAT_LEGACY_PAUSING)
-#define ORG_COMPAT_ORGMAKER_1_0 (ORG_COMPAT_LEGACY_VOLUME | ORG_COMPAT_1_0_NOTE_CHANGE | ORG_COMPAT_1_0_VOLUME_BUG | ORG_COMPAT_LEGACY_PAUSING)
-#define ORG_COMPAT_ORGMAKER_1_3 (ORG_COMPAT_LEGACY_VOLUME | ORG_COMPAT_LEGACY_PAUSING)
-#define ORG_COMPAT_ORGMAKER_2_0 (ORG_COMPAT_LEGACY_VOLUME | ORG_COMPAT_ALTERNATE_TUNING)
+#define ORG_COMPAT_ORGMAKER_1_0 (ORG_COMPAT_LEGACY_VOLUME | ORG_COMPAT_1_0_NOTE_CHANGE | ORG_COMPAT_1_0_VOLUME_BUG | ORG_COMPAT_LEGACY_PAUSING | ORG_COMPAT_1_X_TUNING)
+#define ORG_COMPAT_ORGMAKER_1_3 (ORG_COMPAT_LEGACY_VOLUME | ORG_COMPAT_LEGACY_PAUSING | ORG_COMPAT_1_X_TUNING)
+#define ORG_COMPAT_ORGMAKER_2_0 (ORG_COMPAT_LEGACY_VOLUME | ORG_COMPAT_2_X_TUNING)
 #define ORG_COMPAT_ORGMAKER_3_0 (ORG_COMPAT_EXACT_TIMING | ORG_COMPAT_NO_SOUND_LOOP_BUG)
 #define ORG_COMPAT_ORGMAKER_3_1 (0)
 
@@ -1110,7 +1111,10 @@ ORG_PRIVATE void organya_internal_sound_generate_samples(struct organya_internal
 static const org_int16 organya_wave_size_table[ORG_OCTAVE_COUNT] = {256, 256, 128, 128, 64, 32, 16, 8};
 
 static const org_int16 organya_frequency_table[12] = {262, 277, 294, 311, 330, 349, 370, 392, 415, 440, 466, 494};
-static const double organya_frequency_table_alternate[12] = {
+
+/* Alternate tables used in different versions */
+static const org_int16 organya_frequency_table_alt_1[12] = {261, 278, 294, 311, 329, 349, 371, 391, 414, 440, 466, 494};
+static const double organya_frequency_table_alt_2[12] = {
         261.6255653006,  277.18263097687, 293.66476791741, 311.12698372208,
         329.62755691287, 349.228231433,   369.99442271163, 391.99543598175,
         415.30469757995, 440,             466.16376151809, 493.88330125612
@@ -2561,7 +2565,6 @@ ORG_PRIVATE organya_result organya_internal_context_load_instruments(organya_con
         context->melody_index[i].index = 0;
         context->melody_index[i].ticks = 0;
         context->melody_index[i].alt = 0;
-        context->melody_index[i].muted = ORG_FALSE;
     }
 
     for (i = 0; i < ORG_PERCUSSION_CHANNEL_COUNT; ++i)
@@ -2571,7 +2574,6 @@ ORG_PRIVATE organya_result organya_internal_context_load_instruments(organya_con
         context->percussion_index[i].status.pan = ORG_DEFAULT_PAN;
 
         context->percussion_index[i].index = 0;
-        context->percussion_index[i].muted = ORG_FALSE;
     }
 
     for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
@@ -2852,14 +2854,17 @@ ORG_PRIVATE void organya_internal_context_play_event(organya_context *context, s
             {
                 for (j = 0; j < 2; ++j)
                 {
-                    if (context->compat_flags & ORG_COMPAT_ALTERNATE_TUNING)
+                    /* The frequency table differed between Organya players and versions.
+                     * None of these changes are audible on their own, but they can affect phasing in a noticeable way. */
+
+                    if (context->compat_flags & ORG_COMPAT_2_X_TUNING)
                     {
                         organya_internal_sound_set_frequency(
                             &context->melody_index[channel].sounds[i][j],
                             (org_uint32)((organya_wave_size_table[i]
-                                    * organya_frequency_table_alternate[context->melody_index[channel].status.pitch % 12]
+                                    * organya_frequency_table_alt_2[context->melody_index[channel].status.pitch % 12]
                                     * (1 << i))
-                                    / 8
+                                    / 8.0
                                     + (context->song.channels[channel].finetune - 1000))
                         );
                     }
@@ -2868,7 +2873,8 @@ ORG_PRIVATE void organya_internal_context_play_event(organya_context *context, s
                         organya_internal_sound_set_frequency(
                             &context->melody_index[channel].sounds[i][j],
                             (organya_wave_size_table[i]
-                                    * organya_frequency_table[context->melody_index[channel].status.pitch % 12]
+                                    * (context->compat_flags & ORG_COMPAT_1_X_TUNING ? organya_frequency_table_alt_1
+                                            : organya_frequency_table)[context->melody_index[channel].status.pitch % 12]
                                     * (1 << i))
                                     / 8
                                     + (context->song.channels[channel].finetune - 1000)
@@ -3125,6 +3131,11 @@ ORG_API organya_result organya_context_read_soundbank(organya_context *context, 
     if (context == NULL || bank_data == NULL)
     {
         return ORG_RESULT_INVALID_ARGS;
+    }
+
+    if (!context->paused)
+    {
+        return ORG_RESULT_ERROR;
     }
 
     if (data_length < ORG_MIN_SOUNDBANK_SIZE)
@@ -3814,14 +3825,17 @@ ORG_API void organya_context_start_note(organya_context *context, size_t channel
         {
             for (j = 0; j < 2; ++j)
             {
-                if (context->compat_flags & ORG_COMPAT_ALTERNATE_TUNING)
+                /* The frequency table differed between Organya players and versions.
+                 * None of these changes are audible on their own, but they can affect phasing in a noticeable way. */
+
+                if (context->compat_flags & ORG_COMPAT_2_X_TUNING)
                 {
                     organya_internal_sound_set_frequency(
                         &context->melody_index[channel].sounds[i][j],
                         (org_uint32)((organya_wave_size_table[i]
-                                * organya_frequency_table_alternate[pitch % 12]
+                                * organya_frequency_table_alt_2[pitch % 12]
                                 * (1 << i))
-                                / 8
+                                / 8.0
                                 + (context->song.channels[channel].finetune - 1000))
                     );
                 }
@@ -3830,7 +3844,8 @@ ORG_API void organya_context_start_note(organya_context *context, size_t channel
                     organya_internal_sound_set_frequency(
                         &context->melody_index[channel].sounds[i][j],
                         (organya_wave_size_table[i]
-                                * organya_frequency_table[pitch % 12]
+                                * (context->compat_flags & ORG_COMPAT_1_X_TUNING ? organya_frequency_table_alt_1
+                                        : organya_frequency_table)[pitch % 12]
                                 * (1 << i))
                                 / 8
                                 + (context->song.channels[channel].finetune - 1000)
