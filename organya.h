@@ -501,6 +501,82 @@ ORG_API organya_result organya_song_set_event(organya_song *song, size_t channel
 ORG_API organya_result organya_song_remove_event(organya_song *song, size_t channel, org_int32 position);
 
 /**
+ * Removes all events within a range.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param start Range position
+ * @param length Range length
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_clear_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length);
+
+/**
+ * Inserts an empty range.
+ * If any events exist within or beyond this range, they will be moved length steps forward.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Range position
+ * @param length Range length
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_insert_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length);
+
+/**
+ * Removes a range of events and moves any events beyond it backward.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Range position
+ * @param length Range length
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_delete_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length);
+
+/**
+ * Transposes all notes within a range.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Range position
+ * @param length Range length
+ * @param amount Relative amount to transpose by (-95 to 95)
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_transpose_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length, org_int32 amount);
+
+/**
+ * Amplifies all notes within a range.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Range position
+ * @param length Range length
+ * @param amount Relative amount to amplify by (-254 to 254)
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_amplify_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length, org_int32 amount);
+
+/**
+ * Pans all notes within a range.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Range position
+ * @param length Range length
+ * @param amount Relative amount to pan by (-12 to 12)
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_pan_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length, org_int32 amount);
+
+/**
  * Copies the settings of another song into this one.
  * This does not copy metadata or event data.
  *
@@ -1098,7 +1174,8 @@ ORG_API size_t organya_context_generate_samples(organya_context *context, void *
     #define ORG_HOT
 #endif
 
-ORG_PRIVATE size_t organya_internal_next_pow_2(size_t n) {
+ORG_PRIVATE size_t organya_internal_next_pow_2(size_t n)
+{
     if (n <= 1)
     {
         return 1;
@@ -1171,7 +1248,7 @@ ORG_PRIVATE org_uint16 organya_internal_song_get_file_version(const organya_song
     return version;
 }
 
-ORG_PRIVATE size_t organya_internal_song_get_event_index(const organya_song *song, org_uint8 channel, org_int32 position)
+ORG_PRIVATE size_t organya_internal_song_get_event_index(const organya_song *song, org_uint8 channel, org_int32 position, org_int32 mode)
 {
     size_t low = 0;
     size_t high = song->channels[channel].events.count;
@@ -1198,6 +1275,15 @@ ORG_PRIVATE size_t organya_internal_song_get_event_index(const organya_song *son
         {
             return mid;
         }
+    }
+
+    if (mode == 1 && low > 0)
+    {
+        return low - 1;
+    }
+    else if (mode == 2 && high < song->channels[channel].events.count)
+    {
+        return high;
     }
 
     return (size_t)-1;
@@ -1992,7 +2078,7 @@ ORG_API organya_result organya_song_get_event(const organya_song *song, size_t c
         return ORG_RESULT_INVALID_ARGS;
     }
 
-    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position);
+    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 0);
     if (index == (size_t)-1)
     {
         return ORG_RESULT_NOT_FOUND;
@@ -2154,7 +2240,7 @@ ORG_API organya_result organya_song_remove_event(organya_song *song, size_t chan
         return ORG_RESULT_INVALID_ARGS;
     }
 
-    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position);
+    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 0);
     if (index == (size_t)-1)
     {
         return ORG_RESULT_NOT_FOUND;
@@ -2163,6 +2249,254 @@ ORG_API organya_result organya_song_remove_event(organya_song *song, size_t chan
     --song->channels[channel].events.count;
     memmove(&song->channels[channel].events.data[index], &song->channels[channel].events.data[index + 1],
             (song->channels[channel].events.count - index) * sizeof(organya_event));
+
+    return ORG_RESULT_SUCCESS;
+}
+
+ORG_API organya_result organya_song_clear_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length)
+{
+    size_t index;
+    size_t count = 0;
+
+    if (song == NULL || channel >= ORG_CHANNEL_COUNT)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    if (length == 0)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
+    if (index == (size_t)-1)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    while (index + count < song->channels[channel].events.count && (org_uint32)song->channels[channel].events.data[index + count].position - (org_uint32)position < length)
+    {
+        ++count;
+    }
+
+    if (count == 0)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    song->channels[channel].events.count -= count;
+    memmove(&song->channels[channel].events.data[index], &song->channels[channel].events.data[index + count],
+            (song->channels[channel].events.count - index) * sizeof(organya_event));
+
+    return ORG_RESULT_SUCCESS;
+}
+
+ORG_API organya_result organya_song_insert_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length)
+{
+    size_t index;
+
+    if (song == NULL || channel >= ORG_CHANNEL_COUNT)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    if (length == 0)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    /* We don't need to modify the list at all here, since no note's order will change */
+    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
+    if (index == (size_t)-1)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    if (length > (org_uint32)0x7FFFFFFF - (org_uint32)song->channels[channel].events.data[song->channels[channel].events.count - 1].position)
+    {
+        return ORG_RESULT_LIMIT_EXCEEDED;
+    }
+
+    for (; index < song->channels[channel].events.count; ++index)
+    {
+        song->channels[channel].events.data[index].position += length;
+    }
+
+    return ORG_RESULT_SUCCESS;
+}
+
+ORG_API organya_result organya_song_delete_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length)
+{
+    organya_result result;
+    size_t index;
+
+    if (song == NULL || channel >= ORG_CHANNEL_COUNT)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    if (length == 0)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    result = organya_song_clear_range(song, channel, position, length);
+    if (result != ORG_RESULT_SUCCESS)
+    {
+        return result;
+    }
+
+    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
+    if (index == (size_t)-1)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    for (; index < song->channels[channel].events.count; ++index)
+    {
+        song->channels[channel].events.data[index].position -= length;
+    }
+
+    return ORG_RESULT_SUCCESS;
+}
+
+ORG_API organya_result organya_song_transpose_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length, org_int32 amount)
+{
+    size_t index;
+
+    if (song == NULL || channel >= ORG_CHANNEL_COUNT || amount < -ORG_MAX_PITCH || amount > ORG_MAX_PITCH)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    if (length == 0 || amount == 0)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
+    if (index == (size_t)-1)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    for (; index < song->channels[channel].events.count && (org_uint32)song->channels[channel].events.data[index].position - (org_uint32)position < length; ++index)
+    {
+        org_uint8 pitch = song->channels[channel].events.data[index].pitch;
+        if (pitch == ORG_PROPERTY_NOT_USED)
+        {
+            continue;
+        }
+
+        if (amount < 0 && pitch < -amount)
+        {
+            pitch = 0;
+        }
+        else if (amount > 0 && pitch > ORG_MAX_PITCH - amount)
+        {
+            pitch = ORG_MAX_PITCH;
+        }
+        else
+        {
+            pitch = (org_uint8)(pitch + amount);
+        }
+
+        song->channels[channel].events.data[index].pitch = pitch;
+    }
+
+    return ORG_RESULT_SUCCESS;
+}
+
+ORG_API organya_result organya_song_amplify_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length, org_int32 amount)
+{
+    size_t index;
+
+    if (song == NULL || channel >= ORG_CHANNEL_COUNT || amount < -ORG_MAX_VOLUME || amount > ORG_MAX_VOLUME)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    if (length == 0 || amount == 0)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
+    if (index == (size_t)-1)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    for (; index < song->channels[channel].events.count && (org_uint32)song->channels[channel].events.data[index].position - (org_uint32)position < length; ++index)
+    {
+        org_uint8 volume = song->channels[channel].events.data[index].volume;
+        if (volume == ORG_PROPERTY_NOT_USED)
+        {
+            continue;
+        }
+
+        if (amount < 0 && volume < -amount)
+        {
+            volume = 0;
+        }
+        else if (amount > 0 && volume > ORG_MAX_VOLUME - amount)
+        {
+            volume = ORG_MAX_VOLUME;
+        }
+        else
+        {
+            volume = (org_uint8)(volume + amount);
+        }
+
+        song->channels[channel].events.data[index].volume = volume;
+    }
+
+    return ORG_RESULT_SUCCESS;
+}
+
+ORG_API organya_result organya_song_pan_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length, org_int32 amount)
+{
+    size_t index;
+
+    if (song == NULL || channel >= ORG_CHANNEL_COUNT || amount < -ORG_MAX_PAN || amount > ORG_MAX_PAN)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    if (length == 0 || amount == 0)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
+    if (index == (size_t)-1)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    for (; index < song->channels[channel].events.count && (org_uint32)song->channels[channel].events.data[index].position - (org_uint32)position < length; ++index)
+    {
+        org_uint8 pan = song->channels[channel].events.data[index].pan;
+        if (pan == ORG_PROPERTY_NOT_USED)
+        {
+            continue;
+        }
+
+        if (amount < 0 && pan < -amount)
+        {
+            pan = 0;
+        }
+        else if (amount > 0 && pan > ORG_MAX_PAN - amount)
+        {
+            pan = ORG_MAX_PAN;
+        }
+        else
+        {
+            pan = (org_uint8)(pan + amount);
+        }
+
+        song->channels[channel].events.data[index].pan = pan;
+    }
 
     return ORG_RESULT_SUCCESS;
 }
