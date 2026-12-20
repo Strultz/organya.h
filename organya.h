@@ -1,4 +1,4 @@
-/*  organya.h v1.06-dev
+/*  organya.h v1.06
     Author: Strultz
 
 # organya.h
@@ -281,17 +281,22 @@ typedef org_uint8 org_bool;
     #error "ORG_SCRATCH_BUFFER_LENGTH must be greater than 0"
 #endif
 
+#define ORG_MIN_SAMPLE_RATE             1000
+#define ORG_MAX_SAMPLE_RATE             768000
+
+#define ORG_INVALID_INDEX               ((size_t)-1)
+
 /* --- */
 
 typedef enum organya_result
 {
     ORG_RESULT_SUCCESS = 0,     /* Successful */
     ORG_RESULT_ERROR,           /* Generic error status */
-    ORG_RESULT_INVALID_ARGS,    /* Passed in arguments were invalid */
-    ORG_RESULT_FILE_ERROR,      /* Unable to open file or hit EOF while reading */
+    ORG_RESULT_INVALID_ARGS,    /* An argument is invalid or out of range */
+    ORG_RESULT_FILE_ERROR,      /* Unable to open file or read malformed data */
     ORG_RESULT_MEMORY_ERROR,    /* Memory allocation failed */
-    ORG_RESULT_NOT_FOUND,       /* Key or index did not exist */
-    ORG_RESULT_LIMIT_EXCEEDED   /* List was full */
+    ORG_RESULT_NOT_FOUND,       /* Nothing found or nothing to act on */
+    ORG_RESULT_LIMIT_EXCEEDED   /* List was full or maximum reached */
 } organya_result;
 
 /* --- Song Handling --- */
@@ -300,7 +305,7 @@ typedef struct organya_event
 {
     org_int32 position; /* X position of the event */
     org_uint8 pitch;    /* Pitch of the note (0 to 95 or ORG_PROPERTY_NOT_USED if none) */
-    org_uint8 length;   /* Length of the note (should never be 0) */
+    org_uint8 length;   /* Length of the note (1 to 255) */
     org_uint8 volume;   /* Volume of the note (0 to 254 or ORG_PROPERTY_NOT_USED if none) */
     org_uint8 pan;      /* Panning of the note (0 to 12 or ORG_PROPERTY_NOT_USED if none) */
 } organya_event;
@@ -393,11 +398,17 @@ ORG_API organya_result organya_song_copy(organya_song *dst, const organya_song *
  * Reads Organya data.
  * The song must be initialized with organya_song_init() first.
  *
+ * This function does not validate any values. Song properties and events can include out-of-range values or unordered event lists.
+ * The API will handle these values gracefully, but if you'd like to correct them, use organya_song_repair().
+ *
  * @param song Pointer to the organya_song structure
  * @param song_data Song data bytes - this would be the contents of an org file
  * @param data_length Length of song_data
  *
  * @returns Success/failure status; see organya_result enum for possible values
+ *
+ * @see organya_song_needs_repair
+ * @see organya_song_repair
 **/
 ORG_API organya_result organya_song_read(organya_song *song, const org_uint8 *song_data, size_t data_length);
 
@@ -475,6 +486,50 @@ ORG_API size_t organya_song_get_event_count(const organya_song *song, size_t cha
 ORG_API organya_result organya_song_get_event(const organya_song *song, size_t channel, org_int32 position, organya_event *out_event);
 
 /**
+ * Gets the index of the event at position.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Target event position
+ *
+ * @returns The index of the event, or ORG_INVALID_INDEX if there is none
+**/
+ORG_API size_t organya_song_get_event_index(const organya_song *song, size_t channel, org_int32 position);
+
+/**
+ * Finds the last event at or before position and returns its index.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Target event position
+ *
+ * @returns The index of the found event, or ORG_INVALID_INDEX if none were found
+**/
+ORG_API size_t organya_song_find_event_before(const organya_song *song, size_t channel, org_int32 position);
+
+/**
+ * Finds the first event at or after position and returns its index.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Target event position
+ *
+ * @returns The index of the found event, or ORG_INVALID_INDEX if none were found
+**/
+ORG_API size_t organya_song_find_event_after(const organya_song *song, size_t channel, org_int32 position);
+
+/**
+ * Finds the index of a note that covers position.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel Target channel index
+ * @param position Target event position
+ *
+ * @returns The index of the found event, or ORG_INVALID_INDEX if none were found
+**/
+ORG_API size_t organya_song_find_note(const organya_song *song, size_t channel, org_int32 position);
+
+/**
  * Gets the data of an event by its index.
  *
  * @param song Pointer to the organya_song structure
@@ -549,6 +604,7 @@ ORG_API organya_result organya_song_delete_range(organya_song *song, size_t chan
 
 /**
  * Transposes all notes within a range.
+ * Out of range values as a result of this operation will be clamped.
  *
  * @param song Pointer to the organya_song structure
  * @param channel Target channel index
@@ -562,6 +618,7 @@ ORG_API organya_result organya_song_transpose_range(organya_song *song, size_t c
 
 /**
  * Amplifies all notes within a range.
+ * Out of range values as a result of this operation will be clamped.
  *
  * @param song Pointer to the organya_song structure
  * @param channel Target channel index
@@ -575,6 +632,7 @@ ORG_API organya_result organya_song_amplify_range(organya_song *song, size_t cha
 
 /**
  * Pans all notes within a range.
+ * Out of range values as a result of this operation will be clamped.
  *
  * @param song Pointer to the organya_song structure
  * @param channel Target channel index
@@ -587,6 +645,18 @@ ORG_API organya_result organya_song_amplify_range(organya_song *song, size_t cha
 ORG_API organya_result organya_song_pan_range(organya_song *song, size_t channel, org_int32 position, org_uint32 length, org_int32 amount);
 
 /**
+ * Swaps the instrument and event data of two channels.
+ * If the 2 channels are different types, the instrument data is ignored.
+ *
+ * @param song Pointer to the organya_song structure
+ * @param channel_a First channel index
+ * @param channel_b Second channel index
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_swap_channels(organya_song *song, size_t channel_a, size_t channel_b);
+
+/**
  * Copies the settings of another song into this one.
  * This does not copy metadata or event data.
  *
@@ -596,6 +666,27 @@ ORG_API organya_result organya_song_pan_range(organya_song *song, size_t channel
  * @returns Success/failure status; see organya_result enum for possible values
 **/
 ORG_API organya_result organya_song_set_settings(organya_song *dst, const organya_song *src);
+
+/**
+ * Checks if any values in this song are invalid or out of range.
+ * This follows the same checks as organya_song_repair(), so you can use this to check if anything will be changed first.
+ * This does not always mean the song won't load or play back correctly.
+ *
+ * @param song Pointer to the organya_song structure
+ *
+ * @returns True if the file contains invalid data, false otherwise
+**/
+ORG_API org_bool organya_song_needs_repair(const organya_song *song);
+
+/**
+ * Repairs a song, fixing any invalid data it may contain.
+ * This will return ORG_RESULT_NOT_FOUND if the song was not modified.
+ *
+ * @param song Pointer to the organya_song structure
+ *
+ * @returns Success/failure status; see organya_result enum for possible values
+**/
+ORG_API organya_result organya_song_repair(organya_song *song);
 
 /**
  * Gets the number of metadata chunks in this file.
@@ -894,7 +985,7 @@ ORG_API organya_result organya_context_load_soundbank_file(organya_context *cont
  * Sets the playback sample rate.
  *
  * @param context Pointer to the organya_context structure
- * @param sample_rate Samples per second (min 1000)
+ * @param sample_rate Samples per second (ORG_MIN_SAMPLE_RATE to ORG_MAX_SAMPLE_RATE)
  *
  * @returns Success/failure status; see organya_result enum for possible values
 **/
@@ -1039,7 +1130,7 @@ ORG_API org_uint32 organya_context_get_playback_length(organya_context *context,
 
 /**
  * Gets the current playback status of a channel.
- * This will return ORG_RESULT_NOT_FOUND if no song is playing.
+ * This will return ORG_RESULT_NOT_FOUND if no note is playing.
  *
  * @param context Pointer to the organya_context structure
  * @param channel Index of channel to get
@@ -1112,7 +1203,6 @@ ORG_API void organya_context_stop_note(organya_context *context, size_t channel)
 
 /**
  * Copies the settings of a song into the context. This does not copy metadata or event data.
- * Requires that the context is currently paused.
  *
  * @param context Pointer to the organya_context structure
  * @param song Pointer to the song to copy the settings from
@@ -1245,7 +1335,7 @@ ORG_PRIVATE org_uint16 organya_internal_song_get_file_version(const organya_song
     size_t i;
     org_uint16 version = 1;
 
-    for (i = 0; i < ORG_MELODY_CHANNEL_COUNT; ++i)
+    for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
     {
         if (song->channels[i].pizzicato)
         {
@@ -1264,7 +1354,7 @@ ORG_PRIVATE org_uint16 organya_internal_song_get_file_version(const organya_song
     return version;
 }
 
-ORG_PRIVATE size_t organya_internal_song_get_event_index(const organya_song *song, org_uint8 channel, org_int32 position, org_int32 mode)
+ORG_PRIVATE size_t organya_internal_song_get_event_index(const organya_song *song, size_t channel, org_int32 position, org_int32 mode)
 {
     size_t low = 0;
     size_t high = song->channels[channel].events.count;
@@ -1272,7 +1362,7 @@ ORG_PRIVATE size_t organya_internal_song_get_event_index(const organya_song *son
 
     if (song->channels[channel].events.data == NULL)
     {
-        return (size_t)-1;
+        return ORG_INVALID_INDEX;
     }
 
     while (low < high)
@@ -1302,7 +1392,7 @@ ORG_PRIVATE size_t organya_internal_song_get_event_index(const organya_song *son
         return high;
     }
 
-    return (size_t)-1;
+    return ORG_INVALID_INDEX;
 }
 
 /* API functions */
@@ -1636,24 +1726,6 @@ ORG_API organya_result organya_song_read(organya_song *song, const org_uint8 *so
             song->channels[i].events.data[j].length = ORG_READ_8_LE(&song_data[offset + song->channels[i].events.count * 5 + j]);
             song->channels[i].events.data[j].volume = ORG_READ_8_LE(&song_data[offset + song->channels[i].events.count * 6 + j]);
             song->channels[i].events.data[j].pan = ORG_READ_8_LE(&song_data[offset + song->channels[i].events.count * 7 + j]);
-
-            /* Note pitch goes from 0-95, or 255 if there is no note there */
-            if (song->channels[i].events.data[j].pitch > ORG_MAX_PITCH && song->channels[i].events.data[j].pitch != ORG_PROPERTY_NOT_USED)
-            {
-                song->channels[i].events.data[j].pitch = ORG_PROPERTY_NOT_USED;
-            }
-
-            /* Note volume goes from 0-254, or 255 if there is no volume there */
-            if (song->channels[i].events.data[j].length == 0)
-            {
-                song->channels[i].events.data[j].length = 1;
-            }
-
-            /* Note panning goes from 0-12, or 255 if there is no panning there */
-            if (song->channels[i].events.data[j].pan > ORG_MAX_PAN && song->channels[i].events.data[j].pan != ORG_PROPERTY_NOT_USED)
-            {
-                song->channels[i].events.data[j].pan = ORG_PROPERTY_NOT_USED;
-            }
         }
 
         offset += song->channels[i].events.count * 8;
@@ -1971,7 +2043,7 @@ ORG_API organya_result organya_song_load_file(organya_song *song, const char *fi
     /* Get file size */
     file_size = ftell(file);
 
-    if (file_size == 0 || file_size == (size_t)-1)
+    if (file_size == 0 || file_size == ORG_INVALID_INDEX)
     {
         fclose(file);
         return ORG_RESULT_FILE_ERROR;
@@ -2068,9 +2140,8 @@ ORG_API organya_result organya_song_save_file(const organya_song *song, const ch
     /* Write out buffer */
     size_written = fwrite(buffer, 1, file_size, file);
     ORG_FREE(buffer);
-    fclose(file);
 
-    if (size_written != file_size)
+    if (fclose(file) != 0 || size_written != file_size)
     {
         return ORG_RESULT_FILE_ERROR;
     }
@@ -2094,8 +2165,8 @@ ORG_API organya_result organya_song_get_event(const organya_song *song, size_t c
         return ORG_RESULT_INVALID_ARGS;
     }
 
-    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 0);
-    if (index == (size_t)-1)
+    index = organya_internal_song_get_event_index(song, channel, position, 0);
+    if (index == ORG_INVALID_INDEX)
     {
         return ORG_RESULT_NOT_FOUND;
     }
@@ -2106,6 +2177,74 @@ ORG_API organya_result organya_song_get_event(const organya_song *song, size_t c
     }
 
     return ORG_RESULT_SUCCESS;
+}
+
+ORG_API size_t organya_song_get_event_index(const organya_song *song, size_t channel, org_int32 position)
+{
+    if (song == NULL || channel >= ORG_CHANNEL_COUNT)
+    {
+        return ORG_INVALID_INDEX;
+    }
+
+    return organya_internal_song_get_event_index(song, channel, position, 0);
+}
+
+ORG_API size_t organya_song_find_event_before(const organya_song *song, size_t channel, org_int32 position)
+{
+    if (song == NULL || channel >= ORG_CHANNEL_COUNT)
+    {
+        return ORG_INVALID_INDEX;
+    }
+
+    return organya_internal_song_get_event_index(song, channel, position, 1);
+}
+
+ORG_API size_t organya_song_find_event_after(const organya_song *song, size_t channel, org_int32 position)
+{
+    if (song == NULL || channel >= ORG_CHANNEL_COUNT)
+    {
+        return ORG_INVALID_INDEX;
+    }
+
+    return organya_internal_song_get_event_index(song, channel, position, 2);
+}
+
+ORG_API size_t organya_song_find_note(const organya_song *song, size_t channel, org_int32 position)
+{
+    size_t index;
+
+    if (song == NULL || channel >= ORG_CHANNEL_COUNT)
+    {
+        return ORG_INVALID_INDEX;
+    }
+
+    index = organya_internal_song_get_event_index(song, channel, position, 1);
+    if (index == ORG_INVALID_INDEX)
+    {
+        return index;
+    }
+
+    do
+    {
+        const organya_event *ev = &song->channels[channel].events.data[index];
+        if ((org_uint32)position - (org_uint32)ev->position >= ORG_MAX_NOTE_LENGTH)
+        {
+            break;
+        }
+
+        if (ev->pitch == ORG_PROPERTY_NOT_USED)
+        {
+            continue;
+        }
+
+        if ((org_uint32)position - (org_uint32)ev->position < ev->length)
+        {
+            return index;
+        }
+    }
+    while (index-- > 0);
+
+    return ORG_INVALID_INDEX;
 }
 
 ORG_API organya_result organya_song_get_event_at(const organya_song *song, size_t channel, size_t index, organya_event *out_event)
@@ -2150,22 +2289,14 @@ ORG_API organya_result organya_song_set_event(organya_song *song, size_t channel
         song->channels[channel].events.capacity = 16;
     }
 
-    for (i = 0; i < song->channels[channel].events.count; ++i)
+    i = organya_internal_song_get_event_index(song, channel, event->position, 2);
+    if (i == ORG_INVALID_INDEX)
     {
-        organya_event *ev = &song->channels[channel].events.data[i];
-
-        if (ev != NULL)
-        {
-            if (event->position == ev->position)
-            {
-                has = ORG_TRUE;
-                break;
-            }
-            if (event->position < ev->position)
-            {
-                break;
-            }
-        }
+        i = song->channels[channel].events.count;
+    }
+    else if (song->channels[channel].events.data[i].position == event->position)
+    {
+        has = ORG_TRUE;
     }
 
     if (!has)
@@ -2197,7 +2328,6 @@ ORG_API organya_result organya_song_set_event(organya_song *song, size_t channel
         }
 
         ++song->channels[channel].events.count;
-        has = ORG_TRUE;
     }
 
     new_event = &song->channels[channel].events.data[i];
@@ -2229,7 +2359,7 @@ ORG_API organya_result organya_song_set_event(organya_song *song, size_t channel
 
             if ((org_uint32)new_event->position - (org_uint32)ev->position < ev->length)
             {
-                ev->length = (org_uint8)(new_event->position - ev->position);
+                ev->length = (org_uint8)((org_uint32)new_event->position - (org_uint32)ev->position);
             }
         }
 
@@ -2250,7 +2380,7 @@ ORG_API organya_result organya_song_set_event(organya_song *song, size_t channel
 
             if ((org_uint32)ev->position - (org_uint32)new_event->position < new_event->length)
             {
-                new_event->length = (org_uint8)(ev->position - new_event->position);
+                new_event->length = (org_uint8)((org_uint32)ev->position - (org_uint32)new_event->position);
             }
         }
     }
@@ -2267,8 +2397,8 @@ ORG_API organya_result organya_song_remove_event(organya_song *song, size_t chan
         return ORG_RESULT_INVALID_ARGS;
     }
 
-    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 0);
-    if (index == (size_t)-1)
+    index = organya_internal_song_get_event_index(song, channel, position, 0);
+    if (index == ORG_INVALID_INDEX)
     {
         return ORG_RESULT_NOT_FOUND;
     }
@@ -2295,8 +2425,8 @@ ORG_API organya_result organya_song_clear_range(organya_song *song, size_t chann
         return ORG_RESULT_SUCCESS;
     }
 
-    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
-    if (index == (size_t)-1)
+    index = organya_internal_song_get_event_index(song, channel, position, 2);
+    if (index == ORG_INVALID_INDEX)
     {
         return ORG_RESULT_SUCCESS;
     }
@@ -2333,8 +2463,8 @@ ORG_API organya_result organya_song_insert_range(organya_song *song, size_t chan
     }
 
     /* We don't need to modify the list at all here, since no note's order will change */
-    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
-    if (index == (size_t)-1)
+    index = organya_internal_song_get_event_index(song, channel, position, 2);
+    if (index == ORG_INVALID_INDEX)
     {
         return ORG_RESULT_SUCCESS;
     }
@@ -2373,8 +2503,8 @@ ORG_API organya_result organya_song_delete_range(organya_song *song, size_t chan
         return result;
     }
 
-    first = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
-    if (first == (size_t)-1)
+    first = organya_internal_song_get_event_index(song, channel, position, 2);
+    if (first == ORG_INVALID_INDEX)
     {
         return ORG_RESULT_SUCCESS;
     }
@@ -2405,7 +2535,7 @@ ORG_API organya_result organya_song_delete_range(organya_song *song, size_t chan
 
         if ((org_uint32)song->channels[channel].events.data[index].position - (org_uint32)ev->position < ev->length)
         {
-            ev->length = (org_uint8)(song->channels[channel].events.data[index].position - ev->position);
+            ev->length = (org_uint8)((org_uint32)song->channels[channel].events.data[index].position - (org_uint32)ev->position);
         }
     }
 
@@ -2426,8 +2556,8 @@ ORG_API organya_result organya_song_transpose_range(organya_song *song, size_t c
         return ORG_RESULT_SUCCESS;
     }
 
-    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
-    if (index == (size_t)-1)
+    index = organya_internal_song_get_event_index(song, channel, position, 2);
+    if (index == ORG_INVALID_INDEX)
     {
         return ORG_RESULT_SUCCESS;
     }
@@ -2473,8 +2603,8 @@ ORG_API organya_result organya_song_amplify_range(organya_song *song, size_t cha
         return ORG_RESULT_SUCCESS;
     }
 
-    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
-    if (index == (size_t)-1)
+    index = organya_internal_song_get_event_index(song, channel, position, 2);
+    if (index == ORG_INVALID_INDEX)
     {
         return ORG_RESULT_SUCCESS;
     }
@@ -2520,8 +2650,8 @@ ORG_API organya_result organya_song_pan_range(organya_song *song, size_t channel
         return ORG_RESULT_SUCCESS;
     }
 
-    index = organya_internal_song_get_event_index(song, (org_uint8)channel, position, 2);
-    if (index == (size_t)-1)
+    index = organya_internal_song_get_event_index(song, channel, position, 2);
+    if (index == ORG_INVALID_INDEX)
     {
         return ORG_RESULT_SUCCESS;
     }
@@ -2553,6 +2683,35 @@ ORG_API organya_result organya_song_pan_range(organya_song *song, size_t channel
     return ORG_RESULT_SUCCESS;
 }
 
+ORG_API organya_result organya_song_swap_channels(organya_song *song, size_t channel_a, size_t channel_b)
+{
+    if (song == NULL || channel_a >= ORG_CHANNEL_COUNT || channel_b >= ORG_CHANNEL_COUNT)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    if (channel_a == channel_b)
+    {
+        return ORG_RESULT_SUCCESS;
+    }
+
+    if ((channel_a < ORG_MELODY_CHANNEL_COUNT) == (channel_b < ORG_MELODY_CHANNEL_COUNT))
+    {
+        organya_channel temp = song->channels[channel_a];
+        song->channels[channel_a] = song->channels[channel_b];
+        song->channels[channel_b] = temp;
+    }
+    else
+    {
+        /* Leave instruments alone if the channels are not the same type */
+        struct organya_event_list temp = song->channels[channel_a].events;
+        song->channels[channel_a].events = song->channels[channel_b].events;
+        song->channels[channel_b].events = temp;
+    }
+
+    return ORG_RESULT_SUCCESS;
+}
+
 ORG_API organya_result organya_song_set_settings(organya_song *dst, const organya_song *src)
 {
     size_t i;
@@ -2573,6 +2732,256 @@ ORG_API organya_result organya_song_set_settings(organya_song *dst, const organy
         dst->channels[i].instrument = src->channels[i].instrument;
         dst->channels[i].finetune = src->channels[i].finetune;
         dst->channels[i].pizzicato = src->channels[i].pizzicato;
+    }
+
+    return ORG_RESULT_SUCCESS;
+}
+
+ORG_API org_bool organya_song_needs_repair(const organya_song *song)
+{
+    size_t i, j;
+
+    if (song == NULL)
+    {
+        return ORG_FALSE;
+    }
+
+    if (song->tempo_ms == 0 || song->beats == 0 || song->steps == 0)
+    {
+        return ORG_TRUE;
+    }
+
+    for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
+    {
+        const organya_channel *channel = &song->channels[i];
+        const organya_event *note = NULL;
+
+        /* Check channel settings */
+        if (i < ORG_MELODY_CHANNEL_COUNT)
+        {
+            if (channel->instrument >= ORG_WAVETABLE_COUNT)
+            {
+                return ORG_TRUE;
+            }
+        }
+        else if (channel->instrument >= ORG_PERCUSSION_COUNT)
+        {
+            return ORG_TRUE;
+        }
+
+        /* Check events */
+        for (j = 0; j < channel->events.count; ++j)
+        {
+            const organya_event *ev = &channel->events.data[j];
+
+            if ((ev->pitch > ORG_MAX_PITCH && ev->pitch != ORG_PROPERTY_NOT_USED)
+                    || (ev->pan > ORG_MAX_PAN && ev->pan != ORG_PROPERTY_NOT_USED)
+                    || ev->length == 0
+                    || (ev->pitch == ORG_PROPERTY_NOT_USED && ev->length != 1))
+            {
+                return ORG_TRUE;
+            }
+
+            /* Positions must go up, and there can only be 1 per step */
+            if (j > 0 && ev->position <= channel->events.data[j - 1].position)
+            {
+                return ORG_TRUE;
+            }
+
+            if (ev->pitch == ORG_PROPERTY_NOT_USED)
+            {
+                continue;
+            }
+
+            /* Notes must not overlap the next note */
+            if (note != NULL && (org_uint32)ev->position - (org_uint32)note->position < note->length)
+            {
+                return ORG_TRUE;
+            }
+
+            note = ev;
+        }
+    }
+
+    return ORG_FALSE;
+}
+
+ORG_API organya_result organya_song_repair(organya_song *song)
+{
+    size_t i, j, kept;
+    size_t largest = 0;
+    size_t width, low, mid, high, a, b, k;
+    organya_event *buffer = NULL;
+    organya_event *src, *dst, *temp;
+
+    if (song == NULL)
+    {
+        return ORG_RESULT_INVALID_ARGS;
+    }
+
+    if (!organya_song_needs_repair(song))
+    {
+        return ORG_RESULT_NOT_FOUND;
+    }
+
+    /* Find the largest channel that needs sorting */
+    for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
+    {
+        for (j = 1; j < song->channels[i].events.count; ++j)
+        {
+            if (song->channels[i].events.data[j].position <= song->channels[i].events.data[j - 1].position)
+            {
+                largest = ORG_MAX(largest, song->channels[i].events.count);
+                break;
+            }
+        }
+    }
+
+    /* Create a temporary buffer to store the sorted events */
+    if (largest > 0)
+    {
+        buffer = (organya_event *)ORG_MALLOC(largest * sizeof(organya_event));
+        if (buffer == NULL)
+        {
+            return ORG_RESULT_MEMORY_ERROR;
+        }
+    }
+
+    /* Fix song settings */
+    if (song->tempo_ms == 0)
+    {
+        song->tempo_ms = 1;
+    }
+
+    if (song->beats == 0)
+    {
+        song->beats = 1;
+    }
+
+    if (song->steps == 0)
+    {
+        song->steps = 1;
+    }
+
+    for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
+    {
+        organya_channel *channel = &song->channels[i];
+        organya_event *events = channel->events.data;
+        organya_event *note = NULL;
+        org_bool sorted = ORG_TRUE;
+
+        /* Fix channel settings */
+        if (i < ORG_MELODY_CHANNEL_COUNT)
+        {
+            if (channel->instrument >= ORG_WAVETABLE_COUNT)
+            {
+                channel->instrument = (org_uint8)(i * 11);
+            }
+        }
+        else if (channel->instrument >= ORG_PERCUSSION_COUNT)
+        {
+            channel->instrument = organya_default_percussion[i - ORG_MELODY_CHANNEL_COUNT];
+        }
+
+        /* Fix event values */
+        for (j = 0; j < channel->events.count; ++j)
+        {
+            if (events[j].pitch > ORG_MAX_PITCH && events[j].pitch != ORG_PROPERTY_NOT_USED)
+            {
+                events[j].pitch = ORG_PROPERTY_NOT_USED;
+            }
+
+            if (events[j].pan > ORG_MAX_PAN && events[j].pan != ORG_PROPERTY_NOT_USED)
+            {
+                events[j].pan = ORG_PROPERTY_NOT_USED;
+            }
+
+            if (events[j].length == 0 || events[j].pitch == ORG_PROPERTY_NOT_USED)
+            {
+                events[j].length = 1;
+            }
+
+            if (j > 0 && events[j].position <= events[j - 1].position)
+            {
+                sorted = ORG_FALSE;
+            }
+        }
+
+        /* Sort events by position */
+        if (!sorted)
+        {
+            src = events;
+            dst = buffer;
+
+            for (width = 1; width < channel->events.count; width *= 2)
+            {
+                for (low = 0; low < channel->events.count; low += width * 2)
+                {
+                    mid = ORG_MIN(low + width, channel->events.count);
+                    high = ORG_MIN(low + width * 2, channel->events.count);
+                    a = low;
+                    b = mid;
+                    k = low;
+
+                    while (a < mid && b < high)
+                    {
+                        dst[k++] = (src[b].position < src[a].position) ? src[b++] : src[a++];
+                    }
+
+                    while (a < mid)
+                    {
+                        dst[k++] = src[a++];
+                    }
+
+                    while (b < high)
+                    {
+                        dst[k++] = src[b++];
+                    }
+                }
+
+                temp = src;
+                src = dst;
+                dst = temp;
+            }
+
+            if (src != events)
+            {
+                memcpy(events, src, channel->events.count * sizeof(organya_event));
+            }
+
+            /* Keep only the first event at each position */
+            kept = 1;
+            for (j = 1; j < channel->events.count; ++j)
+            {
+                if (events[j].position != events[kept - 1].position)
+                {
+                    events[kept++] = events[j];
+                }
+            }
+
+            channel->events.count = kept;
+        }
+
+        /* Shorten notes that overlap the next note */
+        for (j = 0; j < channel->events.count; ++j)
+        {
+            if (events[j].pitch == ORG_PROPERTY_NOT_USED)
+            {
+                continue;
+            }
+
+            if (note != NULL && (org_uint32)events[j].position - (org_uint32)note->position < note->length)
+            {
+                note->length = (org_uint8)((org_uint32)events[j].position - (org_uint32)note->position);
+            }
+
+            note = &events[j];
+        }
+    }
+
+    if (buffer != NULL)
+    {
+        ORG_FREE(buffer);
     }
 
     return ORG_RESULT_SUCCESS;
@@ -2849,7 +3258,7 @@ ORG_PRIVATE organya_result organya_internal_context_load_instrument(organya_cont
 
     if (!context->has_sounds)
     {
-        return ORG_RESULT_ERROR;
+        return ORG_RESULT_SUCCESS;
     }
 
     if (channel < ORG_MELODY_CHANNEL_COUNT)
@@ -2960,7 +3369,7 @@ ORG_PRIVATE organya_result organya_internal_context_load_instruments(organya_con
 
     if (!context->has_sounds)
     {
-        return ORG_RESULT_ERROR;
+        return ORG_RESULT_SUCCESS;
     }
 
     for (i = 0; i < ORG_MELODY_CHANNEL_COUNT; ++i)
@@ -3203,7 +3612,7 @@ ORG_PRIVATE size_t organya_internal_context_find_last_note(
     org_uint8 volume = ORG_DEFAULT_VOLUME;
     org_uint8 pan = ORG_DEFAULT_PAN;
     size_t event_count = context->song.channels[channel].events.count;
-    size_t play_index = (size_t)-1;
+    size_t play_index = ORG_INVALID_INDEX;
 
     for (i = 0; i < event_count; ++i)
     {
@@ -3214,17 +3623,17 @@ ORG_PRIVATE size_t organya_internal_context_find_last_note(
             break;
         }
 
-        if (event->volume != ORG_PROPERTY_NOT_USED)
+        if (event->volume <= ORG_MAX_VOLUME)
         {
             volume = event->volume;
         }
 
-        if (event->pan != ORG_PROPERTY_NOT_USED)
+        if (event->pan <= ORG_MAX_PAN)
         {
             pan = event->pan;
         }
 
-        if (event->pitch != ORG_PROPERTY_NOT_USED && (ignore_length || (org_uint32)context->position - (org_uint32)event->position <= event->length))
+        if (event->pitch <= ORG_MAX_PITCH && (ignore_length || (org_uint32)context->position - (org_uint32)event->position <= event->length))
         {
             play_index = i;
         }
@@ -3267,7 +3676,7 @@ ORG_PRIVATE void organya_internal_context_play_event(organya_context *context, s
 
     if (channel < ORG_MELODY_CHANNEL_COUNT)
     {
-        if (event->pitch != ORG_PROPERTY_NOT_USED)
+        if (event->pitch <= ORG_MAX_PITCH)
         {
             /* Stop old sound */
             if (context->melody_index[channel].status.pitch != ORG_PROPERTY_NOT_USED && !no_play)
@@ -3334,7 +3743,7 @@ ORG_PRIVATE void organya_internal_context_play_event(organya_context *context, s
             }
         }
 
-        if (event->volume != ORG_PROPERTY_NOT_USED)
+        if (event->volume <= ORG_MAX_VOLUME)
         {
             /* Update channel status */
             context->melody_index[channel].status.volume = event->volume;
@@ -3346,7 +3755,7 @@ ORG_PRIVATE void organya_internal_context_play_event(organya_context *context, s
             }
         }
 
-        if (event->pan != ORG_PROPERTY_NOT_USED)
+        if (event->pan <= ORG_MAX_PAN)
         {
             /* Update channel status */
             context->melody_index[channel].status.pan = event->pan;
@@ -3365,7 +3774,7 @@ ORG_PRIVATE void organya_internal_context_play_event(organya_context *context, s
     {
         i = channel - ORG_MELODY_CHANNEL_COUNT;
 
-        if (event->pitch != ORG_PROPERTY_NOT_USED)
+        if (event->pitch <= ORG_MAX_PITCH)
         {
             /* Stop old sound */
             if (!no_play)
@@ -3389,7 +3798,7 @@ ORG_PRIVATE void organya_internal_context_play_event(organya_context *context, s
             }
         }
 
-        if (event->volume != ORG_PROPERTY_NOT_USED)
+        if (event->volume <= ORG_MAX_VOLUME)
         {
             /* Update channel status */
             context->percussion_index[i].status.volume = event->volume;
@@ -3404,7 +3813,7 @@ ORG_PRIVATE void organya_internal_context_play_event(organya_context *context, s
             }
         }
 
-        if (event->pan != ORG_PROPERTY_NOT_USED)
+        if (event->pan <= ORG_MAX_PAN)
         {
             /* Update channel status */
             context->percussion_index[i].status.pan = event->pan;
@@ -3570,15 +3979,14 @@ ORG_API organya_result organya_context_read_soundbank(organya_context *context, 
 {
     size_t i;
     size_t offset;
+    org_bool resume = ORG_FALSE;
+    organya_result result = ORG_RESULT_SUCCESS;
+    org_uint32 lengths[ORG_PERCUSSION_COUNT];
+    org_uint8 *samples[ORG_PERCUSSION_COUNT];
 
     if (context == NULL || bank_data == NULL)
     {
         return ORG_RESULT_INVALID_ARGS;
-    }
-
-    if (!context->paused)
-    {
-        return ORG_RESULT_ERROR;
     }
 
     if (data_length < ORG_MIN_SOUNDBANK_SIZE)
@@ -3586,54 +3994,91 @@ ORG_API organya_result organya_context_read_soundbank(organya_context *context, 
         return ORG_RESULT_FILE_ERROR;
     }
 
-    context->has_sounds = ORG_FALSE;
-
-    /* Copy wavetable data */
-    memcpy(context->melody_wave_data, bank_data, ORG_WAVETABLE_COUNT * 0x100);
-
-    /* Read percussion samples */
-    offset = ORG_WAVETABLE_COUNT * 0x100;
-
     for (i = 0; i < ORG_PERCUSSION_COUNT; ++i)
     {
-        /* Free old data */
-        if (context->percussion_wave_data[i].data != NULL)
-        {
-            ORG_FREE(context->percussion_wave_data[i].data);
-            context->percussion_wave_data[i].data = NULL;
-        }
+        samples[i] = NULL;
+    }
 
+    offset = ORG_WAVETABLE_COUNT * 0x100;
+
+    /* Read percussion sample data */
+    for (i = 0; i < ORG_PERCUSSION_COUNT; ++i)
+    {
         if (4 > data_length - offset)
         {
-            return ORG_RESULT_FILE_ERROR;
+            result = ORG_RESULT_FILE_ERROR;
+            break;
         }
 
-        context->percussion_wave_data[i].length = ORG_READ_32_LE(&bank_data[offset]);
+        lengths[i] = ORG_READ_32_LE(&bank_data[offset]);
         offset += 4;
 
-        if (context->percussion_wave_data[i].length == 0)
+        if (lengths[i] == 0)
         {
             /* Invalid sample */
             continue;
         }
 
-        if (context->percussion_wave_data[i].length > data_length - offset)
+        if (lengths[i] > data_length - offset)
         {
-            return ORG_RESULT_FILE_ERROR;
+            result = ORG_RESULT_FILE_ERROR;
+            break;
         }
 
-        context->percussion_wave_data[i].data = (org_uint8 *)ORG_MALLOC(context->percussion_wave_data[i].length);
-        if (context->percussion_wave_data[i].data == NULL)
+        samples[i] = (org_uint8 *)ORG_MALLOC(lengths[i]);
+        if (samples[i] == NULL)
         {
-            return ORG_RESULT_MEMORY_ERROR;
+            result = ORG_RESULT_MEMORY_ERROR;
+            break;
         }
 
-        memcpy(context->percussion_wave_data[i].data, &bank_data[offset], context->percussion_wave_data[i].length);
-        offset += context->percussion_wave_data[i].length;
+        memcpy(samples[i], &bank_data[offset], lengths[i]);
+        offset += lengths[i];
+    }
+
+    if (result != ORG_RESULT_SUCCESS)
+    {
+        for (i = 0; i < ORG_PERCUSSION_COUNT; ++i)
+        {
+            if (samples[i] != NULL)
+            {
+                ORG_FREE(samples[i]);
+            }
+        }
+
+        return result;
+    }
+
+    if (!context->paused)
+    {
+        resume = ORG_TRUE;
+        organya_context_pause(context);
+    }
+
+    /* Replace the soundbank */
+    memcpy(context->melody_wave_data, bank_data, ORG_WAVETABLE_COUNT * 0x100);
+
+    for (i = 0; i < ORG_PERCUSSION_COUNT; ++i)
+    {
+        if (context->percussion_wave_data[i].data != NULL)
+        {
+            ORG_FREE(context->percussion_wave_data[i].data);
+        }
+
+        context->percussion_wave_data[i].length = lengths[i];
+        context->percussion_wave_data[i].data = samples[i];
     }
 
     context->has_sounds = ORG_TRUE;
-    return organya_internal_context_load_instruments(context, ORG_TRUE);
+
+    result = organya_internal_context_load_instruments(context, ORG_TRUE);
+
+    if (resume)
+    {
+        organya_context_resume(context);
+    }
+
+    return result;
 }
 
 #ifndef ORG_NO_STDIO
@@ -3682,7 +4127,7 @@ ORG_API organya_result organya_context_load_soundbank_file(organya_context *cont
     /* Get file size */
     file_size = ftell(file);
 
-    if (file_size == 0 || file_size == (size_t)-1)
+    if (file_size == 0 || file_size == ORG_INVALID_INDEX)
     {
         fclose(file);
         return ORG_RESULT_FILE_ERROR;
@@ -3721,7 +4166,7 @@ ORG_API organya_result organya_context_load_soundbank_file(organya_context *cont
 
 ORG_API organya_result organya_context_set_sample_rate(organya_context *context, org_uint32 sample_rate)
 {
-    if (context == NULL || sample_rate < 1000)
+    if (context == NULL || sample_rate < ORG_MIN_SAMPLE_RATE || sample_rate > ORG_MAX_SAMPLE_RATE)
     {
         return ORG_RESULT_INVALID_ARGS;
     }
@@ -4457,8 +4902,9 @@ ORG_API void organya_context_stop_note(organya_context *context, size_t channel)
 ORG_API organya_result organya_context_set_song_settings(organya_context *context, const organya_song *song)
 {
     size_t i;
+    org_bool resume = ORG_FALSE;
     org_bool needs_update[ORG_CHANNEL_COUNT];
-    organya_result result;
+    organya_result result = ORG_RESULT_SUCCESS;
 
     if (context == NULL || song == NULL)
     {
@@ -4467,13 +4913,14 @@ ORG_API organya_result organya_context_set_song_settings(organya_context *contex
 
     if (!context->paused)
     {
-        return ORG_RESULT_ERROR;
+        resume = ORG_TRUE;
+        organya_context_pause(context);
     }
 
     for (i = 0; i < ORG_CHANNEL_COUNT; ++i)
     {
         needs_update[i] = context->song.channels[i].instrument != song->channels[i].instrument
-                || (i < ORG_MELODY_CHANNEL_COUNT && context->song.channels[i].pizzicato != song->channels[i].pizzicato);
+                || (i < ORG_MELODY_CHANNEL_COUNT && (context->song.channels[i].pizzicato > 0) != (song->channels[i].pizzicato > 0));
     }
 
     organya_song_set_settings(&context->song, song);
@@ -4485,12 +4932,17 @@ ORG_API organya_result organya_context_set_song_settings(organya_context *contex
             result = organya_internal_context_load_instrument(context, i, ORG_FALSE);
             if (result != ORG_RESULT_SUCCESS)
             {
-                return result;
+                break;
             }
         }
     }
 
-    return ORG_RESULT_SUCCESS;
+    if (resume)
+    {
+        organya_context_resume(context);
+    }
+
+    return result;
 }
 
 ORG_API void organya_context_tick(organya_context *context)
