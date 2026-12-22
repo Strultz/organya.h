@@ -1,4 +1,4 @@
-/*  organya.h v1.06
+/*  organya.h v1.06.1
     Author: Strultz
 
 # organya.h
@@ -194,8 +194,8 @@ extern "C" {
 #endif
 
 /* organya.h version */
-#define ORGANYA_H_VERSION 10600
-#define ORGANYA_H_VERSION_STRING "v1.06"
+#define ORGANYA_H_VERSION 10601
+#define ORGANYA_H_VERSION_STRING "v1.06.1"
 
 #include <stddef.h>
 
@@ -4707,9 +4707,13 @@ ORG_API void organya_context_resume(organya_context *context)
                 context->melody_index[i].status.pitch = event->pitch;
                 context->melody_index[i].status.volume = volume;
                 context->melody_index[i].status.pan = pan;
-                if ((org_uint32)context->position - (org_uint32)event->position < event->length)
+                if ((org_uint32)context->position - (org_uint32)event->position <= event->length)
                 {
-                    context->melody_index[i].ticks = event->length - (context->position - event->position);
+                    context->melody_index[i].ticks = event->length - ((org_uint32)context->position - (org_uint32)event->position);
+                }
+                else
+                {
+                    context->melody_index[i].ticks = 0;
                 }
                 sound = &context->melody_index[i].sounds[event->pitch / 12][context->melody_index[i].alt];
             }
